@@ -17,6 +17,7 @@ use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::Aktualisieren,
         geschwindigkeit::{self, Geschwindigkeit},
+        plan::{self, Plan},
         streckenabschnitt::{self, Streckenabschnitt},
     },
     zugtyp::Zugtyp,
@@ -31,7 +32,9 @@ use zugkontrolle_typen::{
 };
 
 use crate::{
-    daten::{GeschwindigkeitEntferntFehler, StreckenabschnittEntferntFehler, Zustand},
+    daten::{
+        GeschwindigkeitEntferntFehler, StreckenabschnittEntferntFehler, VerknüpfenFehler, Zustand,
+    },
     nachricht::{Gehalten, Nachricht},
     util::berechne_canvas_position,
 };
@@ -375,6 +378,20 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     /// Spurweite des verwendeten Zugtyps.
     pub fn spurweite(&self) -> Spurweite {
         self.zugtyp().spurweite
+    }
+}
+
+impl<AktualisierenNachricht: 'static + From<Aktualisieren> + Send> Gleise<AktualisierenNachricht> {
+    /// verknüpfe die Ids des Plans mit dem Namen `name` in die zugehörigen Steuerungen auf.
+    ///
+    /// Der erhaltene [`Plan`] ist ausführbar.
+    ///
+    /// ## Errors
+    ///
+    /// Es gibt keinen Plan mit dem Namen, oder eine referenzierte Geschwindigkeit,
+    /// ein Streckenabschnitt oder ein Gleis (oder dessen Steuerung) existiert nicht (mehr).
+    pub fn plan_verknüpfen(&self, name: &plan::Name) -> Result<Plan, VerknüpfenFehler> {
+        self.zustand.verknüpfe_plan(name, &self.sender)
     }
 }
 

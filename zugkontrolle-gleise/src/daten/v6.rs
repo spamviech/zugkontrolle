@@ -9,7 +9,7 @@ use zugkontrolle_gleis::{
     kurve::KurveUnit,
     steuerung::{
         geschwindigkeit::{GeschwindigkeitSerialisiert, LeiterSerialisiert},
-        plan::{self as plan_v6, PlanSerialisiert},
+        plan::{self as plan_v6, PlanSerialisiert, Übersetzen as _},
         streckenabschnitt::{self, StreckenabschnittSerialisiert},
     },
     weiche::{
@@ -53,17 +53,25 @@ where
         TypeOrPhantomData<NullBisEins>,
     <L as geschwindigkeit::Leiter>::UmdrehenZeit: TypeOrPhantomData<Duration>,
     S: Into<LeiterSerialisiert>,
-    plan::AktionGeschwindigkeitSerialisiert<L, S>: Into<plan_v6::AktionGeschwindigkeitSerialisiert>,
+    plan::AktionGeschwindigkeitSerialisiert<L, S>:
+        Into<plan_v6::AktionGeschwindigkeit<GeschwindigkeitSerialisiert>>,
 {
-    type Error = plan::FehlendeWeichensteuerung;
+    type Error = plan::PlanKonvertierenFehler;
 
     fn try_from(value: v4::ZustandSerialisiert<L, S>) -> Result<Self, Self::Error> {
+        let geschwindigkeiten = from_geschwindigkeiten_v4(value.geschwindigkeiten);
+        let kontext = plan::V4Übersetzer {
+            geschwindigkeiten: &geschwindigkeiten,
+            streckenabschnitte: &value.streckenabschnitte,
+            gleise: &value.gleise,
+        };
+        let pläne = try_from_pläne_v4(value.pläne, kontext)?;
         Ok(ZustandSerialisiert {
             zugtyp: value.zugtyp.into(),
-            geschwindigkeiten: from_geschwindigkeiten_v4(value.geschwindigkeiten),
+            geschwindigkeiten,
             streckenabschnitte: value.streckenabschnitte,
             gleise: value.gleise,
-            pläne: try_from_pläne_v4(value.pläne)?,
+            pläne,
         })
     }
 }
@@ -82,39 +90,66 @@ fn from_geschwindigkeiten_v4<S: Into<LeiterSerialisiert>>(
 }
 
 /// Konvertiere [`PlanSerialisiert`] aus ihrer v4-Repräsentation.
+///
+/// Verweise über Anschlüsse werden dabei durch Ids/Namen der bekannten Steuerungen ersetzt.
 fn try_from_pläne_v4<L: geschwindigkeit::Leiter, S>(
     pläne: HashMap<plan::Name, plan::PlanSerialisiert<L, S>>,
-) -> Result<HashMap<plan::Name, PlanSerialisiert>, plan::FehlendeWeichensteuerung>
+    mut kontext: plan::V4Übersetzer<'_>,
+) -> Result<HashMap<plan::Name, PlanSerialisiert>, plan::PlanKonvertierenFehler>
 where
-    plan::AktionGeschwindigkeitSerialisiert<L, S>: Into<plan_v6::AktionGeschwindigkeitSerialisiert>,
+    plan::AktionGeschwindigkeitSerialisiert<L, S>:
+        Into<plan_v6::AktionGeschwindigkeit<GeschwindigkeitSerialisiert>>,
 {
     pläne
         .into_iter()
-        .map(|(name, plan)| {
-            let plan = plan.try_into().map_err(|mut fehler: plan::FehlendeWeichensteuerung| {
-                fehler.plan = Some(name.clone());
-                fehler
+        .map(|(name, v4_plan)| {
+            let anschlüsse: plan_v6::PlanMit<plan::AnschlussIds> =
+                v4_plan.try_into().map_err(|fehler: plan::FehlendeWeichensteuerung| {
+                    plan::PlanKonvertierenFehler::from(fehler).mit_plan(name.clone())
+                })?;
+            let v6_plan = kontext.übersetze_plan(anschlüsse).map_err(|fehler| {
+                plan::PlanKonvertierenFehler::from(fehler).mit_plan(name.clone())
             })?;
-            Ok((name, plan))
+            Ok((name, v6_plan))
         })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{collections::HashMap, time::Duration};
 
-    use zugkontrolle_anschluss::polarität::Fließend;
+    use zugkontrolle_anschluss::{
+        InputSerialisiert, OutputSerialisiert,
+        polarität::{Fließend, Polarität},
+        trigger::Trigger,
+    };
     use zugkontrolle_gleis::{
+        kreuzung::Kreuzung,
+        kurve::Kurve,
         steuerung::{
-            geschwindigkeit::{Mittelleiter, MittelleiterSerialisiert},
+            geschwindigkeit::{
+                self, GeschwindigkeitSerialisiert, Mittelleiter, MittelleiterSerialisiert,
+            },
+            kontakt::{self, KontaktSerialisiert},
+            streckenabschnitt::{self, StreckenabschnittSerialisiert},
             weiche,
         },
         weiche::{dreiwege, gerade, kurve, orientierung::Orientierung},
     };
-    use zugkontrolle_typen::{skalar::Skalar, winkel::Winkel};
+    use zugkontrolle_typen::{
+        canvas::Position, farbe::Farbe, skalar::Skalar, vektor::Vektor, winkel::Winkel,
+    };
 
     use super::{plan, plan_v6};
+    use crate::daten::v4::{GleisSerialisiert, GleiseDatenSerialisiert, geschwindigkeit as v4_g};
+
+    /// Die Zwischenstufe einer Weichen-Aktion (Steuerungen statt Ids).
+    type Zwischenstufe = plan_v6::AnyAktionSchalten<
+        plan_v6::GeradeWeicheSerialisiert,
+        plan_v6::KurvenWeicheSerialisiert,
+        plan_v6::DreiwegeWeicheSerialisiert,
+    >;
 
     #[test]
     fn aktionen_konvertieren() {
@@ -212,7 +247,8 @@ mod tests {
             aktionen: vec![plan::AktionEnum::Ausführen(innerer_plan)],
             endlosschleife: true,
         };
-        let konvertiert = plan_v6::PlanSerialisiert::try_from(äußerer_plan).expect("gültiger Plan");
+        let konvertiert =
+            plan_v6::PlanMit::<plan::AnschlussIds>::try_from(äußerer_plan).expect("gültiger Plan");
         assert!(konvertiert.endlosschleife);
         assert!(
             matches!(konvertiert.aktionen.as_slice(), [plan_v6::AktionEnum::Ausführen(plan)] if !plan.endlosschleife && plan.aktionen.len() == 3)
@@ -220,13 +256,13 @@ mod tests {
 
         let [gerade_aktion, kurve_aktion, dreiwege_aktion] = aktionen;
         assert!(
-            matches!(plan_v6::AnyAktionSchaltenSerialisiert::try_from(gerade_aktion), Ok(plan_v6::AnyAktionSchalten::SchalteGerade(aktion)) if aktion.weiche == gerade_steuerung && aktion.richtung == gerade::Richtung::Kurve)
+            matches!(Zwischenstufe::try_from(gerade_aktion), Ok(plan_v6::AnyAktionSchalten::SchalteGerade(aktion)) if aktion.weiche == gerade_steuerung && aktion.richtung == gerade::Richtung::Kurve)
         );
         assert!(
-            matches!(plan_v6::AnyAktionSchaltenSerialisiert::try_from(kurve_aktion), Ok(plan_v6::AnyAktionSchalten::SchalteKurve(aktion)) if aktion.weiche == kurve_steuerung && aktion.richtung == kurve::Richtung::Außen)
+            matches!(Zwischenstufe::try_from(kurve_aktion), Ok(plan_v6::AnyAktionSchalten::SchalteKurve(aktion)) if aktion.weiche == kurve_steuerung && aktion.richtung == kurve::Richtung::Außen)
         );
         assert!(
-            matches!(plan_v6::AnyAktionSchaltenSerialisiert::try_from(dreiwege_aktion), Ok(plan_v6::AnyAktionSchalten::SchalteDreiwege(aktion)) if aktion.weiche == dreiwege_steuerung && aktion.richtung == dreiwege::Richtung::Links)
+            matches!(Zwischenstufe::try_from(dreiwege_aktion), Ok(plan_v6::AnyAktionSchalten::SchalteDreiwege(aktion)) if aktion.weiche == dreiwege_steuerung && aktion.richtung == dreiwege::Richtung::Links)
         );
 
         let fehlende = [
@@ -252,8 +288,11 @@ mod tests {
                 }),
             ),
         ];
+        let leere_geschwindigkeiten = HashMap::new();
+        let leere_streckenabschnitte = HashMap::new();
+        let leere_gleise = leere_gleise();
         for (weichenart, aktion) in fehlende {
-            let ergebnis_aktion = plan_v6::AnyAktionSchaltenSerialisiert::try_from(aktion.clone());
+            let ergebnis_aktion = Zwischenstufe::try_from(aktion.clone());
             assert!(
                 matches!(ergebnis_aktion, Err(fehler) if fehler.weichenart == weichenart && fehler.plan.is_none())
             );
@@ -268,13 +307,172 @@ mod tests {
                     endlosschleife: true,
                 };
             let name = plan::Name("Fahrplan".into());
+            let kontext = plan::V4Übersetzer {
+                geschwindigkeiten: &leere_geschwindigkeiten,
+                streckenabschnitte: &leere_streckenabschnitte,
+                gleise: &leere_gleise,
+            };
             let ergebnis = super::try_from_pläne_v4(
                 [(name.clone(), äußerer_plan_fehlend)].into_iter().collect(),
+                kontext,
             );
             assert!(
-                matches!(ergebnis, Err(fehler) if fehler.weichenart == weichenart && fehler.plan == Some(name))
+                matches!(ergebnis, Err(plan::PlanKonvertierenFehler::FehlendeWeichensteuerung(fehler)) if fehler.weichenart == weichenart && fehler.plan == Some(name))
             );
         }
+    }
+
+    /// Erzeuge leere [`GleiseDatenSerialisiert`].
+    fn leere_gleise() -> GleiseDatenSerialisiert {
+        GleiseDatenSerialisiert {
+            geraden: HashMap::new(),
+            kurven: HashMap::new(),
+            weichen: HashMap::new(),
+            dreiwege_weichen: HashMap::new(),
+            kurven_weichen: HashMap::new(),
+            s_kurven_weichen: HashMap::new(),
+            kreuzungen: HashMap::new(),
+        }
+    }
+
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "test function")]
+    fn v4_plan_zu_ids() {
+        let position =
+            Position { punkt: Vektor { x: Skalar(0.), y: Skalar(0.) }, winkel: Winkel(0.) };
+        let weichen_steuerung = |name: &str, richtung| {
+            weiche::WeicheSerialisiert::neu(
+                weiche::Name(name.into()),
+                richtung,
+                gerade::RichtungAnschlüsseSerialisiert::default(),
+            )
+        };
+        let kontakt = KontaktSerialisiert::neu(
+            kontakt::Name("Kontakt".into()),
+            InputSerialisiert::Pin { pin: 7 },
+            Trigger::RisingEdge,
+        );
+        let strecke = StreckenabschnittSerialisiert::neu_serialisiert(
+            Farbe { rot: 1., grün: 0., blau: 0. },
+            OutputSerialisiert::Pin { pin: 5, polarität: Polarität::default() },
+        );
+        let geschwindigkeit =
+            GeschwindigkeitSerialisiert { leiter: MittelleiterSerialisiert::default().into() };
+        let geschwindigkeit_name = geschwindigkeit::Name("Geschwindigkeit".into());
+        let strecke_name = streckenabschnitt::Name("Strecke".into());
+
+        let mut gleise = leere_gleise();
+        let weiche_gleis = |steuerung| GleisSerialisiert::<gerade::Weiche> {
+            definition: 0,
+            steuerung,
+            position: position.clone(),
+            streckenabschnitt: None,
+        };
+        let _ = gleise.weichen.insert(3, weiche_gleis(None));
+        let _ = gleise
+            .weichen
+            .insert(4, weiche_gleis(Some(weichen_steuerung("Weiche", gerade::Richtung::Gerade))));
+        let _ = gleise.kreuzungen.insert(
+            2,
+            GleisSerialisiert::<Kreuzung> {
+                definition: 0,
+                steuerung: Some(weichen_steuerung("Kreuzung", gerade::Richtung::Gerade)),
+                position: position.clone(),
+                streckenabschnitt: None,
+            },
+        );
+        let _ = gleise.kurven.insert(
+            9,
+            GleisSerialisiert::<Kurve> {
+                definition: 0,
+                steuerung: Some(kontakt.clone()),
+                position: position.clone(),
+                streckenabschnitt: None,
+            },
+        );
+
+        let geschwindigkeiten: HashMap<_, _> =
+            [(geschwindigkeit_name.clone(), geschwindigkeit.clone())].into_iter().collect();
+        let streckenabschnitte: HashMap<_, _> =
+            [(strecke_name.clone(), (strecke.clone(), None))].into_iter().collect();
+        let kontext = plan::V4Übersetzer {
+            geschwindigkeiten: &geschwindigkeiten,
+            streckenabschnitte: &streckenabschnitte,
+            gleise: &gleise,
+        };
+
+        let v4_plan = |gesuchter_kontakt: KontaktSerialisiert, weiche_name: &str| {
+            // Die Richtung im Plan darf von der Richtung im Gleis abweichen.
+            let weiche = gerade::WeicheSerialisiert {
+                länge: Skalar(1.),
+                radius: Skalar(2.),
+                winkel: Winkel(0.5),
+                orientierung: Orientierung::Links,
+                beschreibung: None,
+                steuerung: Some(weichen_steuerung(weiche_name, gerade::Richtung::Kurve)),
+            };
+            plan::PlanSerialisiert::<Mittelleiter, MittelleiterSerialisiert> {
+                aktionen: vec![
+                    plan::AktionEnum::Geschwindigkeit(
+                        plan::AktionGeschwindigkeitSerialisiert::Geschwindigkeit {
+                            geschwindigkeit: v4_g::GeschwindigkeitSerialisiert {
+                                leiter: MittelleiterSerialisiert::default(),
+                            },
+                            wert: 3,
+                        },
+                    ),
+                    plan::AktionEnum::Streckenabschnitt(plan::AktionStreckenabschnitt::Strom {
+                        streckenabschnitt: strecke.clone(),
+                        fließend: Fließend::Fließend,
+                    }),
+                    plan::AktionEnum::Schalten(plan::AnyAktionSchalten::SchalteGerade(
+                        plan_v6::AktionSchalten { weiche, richtung: gerade::Richtung::Kurve },
+                    )),
+                    plan::AktionEnum::Warten(plan::AktionWarten::WartenAuf {
+                        kontakt: gesuchter_kontakt,
+                    }),
+                ],
+                endlosschleife: false,
+            }
+        };
+        let name = plan::Name("Plan".into());
+
+        // Erfolgreiche Konvertierung
+        let pläne = super::try_from_pläne_v4(
+            [(name.clone(), v4_plan(kontakt.clone(), "Kreuzung"))].into_iter().collect(),
+            kontext,
+        )
+        .expect("alle Referenzen bekannt");
+        let plan = pläne.get(&name).expect("Plan vorhanden");
+        assert!(matches!(
+            plan.aktionen.as_slice(),
+            [
+                plan_v6::AktionEnum::Geschwindigkeit(plan_v6::AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit: gefunden, wert: 3 }),
+                plan_v6::AktionEnum::Streckenabschnitt(plan_v6::AktionStreckenabschnitt::Strom { streckenabschnitt, fließend: _ }),
+                plan_v6::AktionEnum::Schalten(plan_v6::AnyAktionSchalten::SchalteGerade(plan_v6::AktionSchalten {
+                    weiche: plan_v6::GeradeWeicheId::Kreuzung(2),
+                    richtung: gerade::Richtung::Kurve,
+                })),
+                plan_v6::AktionEnum::Warten(plan_v6::AktionWarten::WartenAuf { kontakt: plan_v6::KontaktId::Kurve(9) }),
+            ] if *gefunden == geschwindigkeit_name && *streckenabschnitt == strecke_name
+        ));
+
+        // Unbekannte Referenzen
+        let unbekannte_weiche = super::try_from_pläne_v4(
+            [(name.clone(), v4_plan(kontakt.clone(), "Unbekannt"))].into_iter().collect(),
+            kontext,
+        );
+        assert!(
+            matches!(unbekannte_weiche, Err(plan::PlanKonvertierenFehler::UnbekannteReferenz(fehler)) if fehler.art == "Weiche" && fehler.plan == Some(name.clone()))
+        );
+        let unbekannter_kontakt = KontaktSerialisiert { trigger: Trigger::FallingEdge, ..kontakt };
+        let unbekannter_kontakt = super::try_from_pläne_v4(
+            [(name.clone(), v4_plan(unbekannter_kontakt, "Kreuzung"))].into_iter().collect(),
+            kontext,
+        );
+        assert!(
+            matches!(unbekannter_kontakt, Err(plan::PlanKonvertierenFehler::UnbekannteReferenz(fehler)) if fehler.art == "Kontakt" && fehler.plan == Some(name))
+        );
     }
 }
 

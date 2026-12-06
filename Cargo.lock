@@ -4385,6 +4385,7 @@ dependencies = [
 name = "zugkontrolle-gleis"
 version = "3.0.0"
 dependencies = [
+ "bincode-next",
  "dyn-clonable",
  "either",
  "log",

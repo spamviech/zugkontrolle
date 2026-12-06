@@ -5,6 +5,10 @@
 - Ersetzte Zugtyp/Leiter Typ-Parameter durch `enum`.
   - Dadurch wird ein neues Speicherformat benötigt.
   - Es können alle Speicherdateien geladen werden, unabhängig vom Zugtyp.
+- Pläne referenzieren Steuerungen nur noch über Ids (`GleisId`) und Namen (Geschwindigkeit, Streckenabschnitt).
+  - Im Speicherformat (v6) werden dafür die Gleis-Ids (`Repräsentation`) und Namen gespeichert.
+  - Pläne mit unbekannten Referenzen werden beim Laden übersprungen (`LadenFehler::UnbekannteReferenz`).
+  - Ältere Speicherformate werden beim Laden entsprechend konvertiert.
 
 ## 5.1.0
 

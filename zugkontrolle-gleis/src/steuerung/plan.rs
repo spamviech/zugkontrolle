@@ -1,30 +1,33 @@
 //! Eine Sammlung an Aktionen, die in vorgegebener Reihenfolge ausgeführt werden können.
+//!
+//! Gespeicherte Pläne ([`PlanSerialisiert`]) und Pläne im Zustand ([`PlanMitIds`]) verweisen
+//! nur über Ids/Namen auf Steuerungen. Zum Ausführen werden die Verweise
+//! in die entsprechenden Steuerungen aufgelöst (siehe [`Übersetzen`], [`HandleIds`]).
 
 use std::{
-    collections::HashMap,
+    convert::Infallible,
     fmt::Debug,
-    hash::Hash,
     sync::mpsc::{RecvError, Sender},
     thread::{self, JoinHandle},
     time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
-use zugkontrolle_anschluss::{
-    OutputAnschluss, OutputSerialisiert, de_serialisieren::Serialisiere, polarität::Fließend,
-};
+use zugkontrolle_anschluss::{OutputAnschluss, polarität::Fließend};
+use zugkontrolle_id::{GleisId, Repräsentation};
 use zugkontrolle_typen::nachschlagen::Nachschlagen;
 use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
 
 use crate::{
+    gerade::Gerade,
+    kreuzung::Kreuzung,
+    kurve::Kurve,
     steuerung::{
         self,
-        aktualisieren::{Aktualisieren, Steuerung},
-        geschwindigkeit::{
-            self, AsyncAktion, Fahrtrichtung, Geschwindigkeit, GeschwindigkeitSerialisiert,
-        },
-        kontakt::{Kontakt, KontaktSerialisiert},
-        streckenabschnitt::{Streckenabschnitt, StreckenabschnittSerialisiert},
+        aktualisieren::Steuerung,
+        geschwindigkeit::{self, AsyncAktion, Fahrtrichtung, Geschwindigkeit},
+        kontakt::Kontakt,
+        streckenabschnitt::{self, Streckenabschnitt},
         weiche::{Weiche, WeicheSerialisiert},
     },
     weiche,
@@ -275,105 +278,372 @@ impl Ausführen for Plan {
     }
 }
 
+/// Bündelt die Typen, mit denen ein Plan auf Steuerungen verweist.
+pub trait PlanIds {
+    /// Verweis auf eine [`Geschwindigkeit`].
+    type Geschwindigkeit;
+    /// Verweis auf einen [`Streckenabschnitt`].
+    type Streckenabschnitt;
+    /// Verweis auf die Steuerung einer [`Weiche`](weiche::gerade::Weiche),
+    /// [`SKurvenWeiche`](weiche::s_kurve::SKurvenWeiche) oder
+    /// [`Kreuzung`](crate::kreuzung::Kreuzung).
+    type GeradeWeiche;
+    /// Verweis auf die Steuerung einer [`KurvenWeiche`](weiche::kurve::KurvenWeiche).
+    type KurvenWeiche;
+    /// Verweis auf die Steuerung einer [`DreiwegeWeiche`](weiche::dreiwege::DreiwegeWeiche).
+    type DreiwegeWeiche;
+    /// Verweis auf einen [`Kontakt`].
+    type Kontakt;
+}
+
+/// Eine Aktion in einem Fahrplan, mit den Verweisen aus `I`.
+pub type AktionMit<I> = AktionEnum<
+    AktionGeschwindigkeit<<I as PlanIds>::Geschwindigkeit>,
+    AktionStreckenabschnitt<<I as PlanIds>::Streckenabschnitt>,
+    AnyAktionSchalten<
+        <I as PlanIds>::GeradeWeiche,
+        <I as PlanIds>::KurvenWeiche,
+        <I as PlanIds>::DreiwegeWeiche,
+    >,
+    AktionWarten<<I as PlanIds>::Kontakt>,
+>;
+
+/// Ein Fahrplan, mit den Verweisen aus `I`.
+pub type PlanMit<I> = PlanEnum<AktionMit<I>>;
+
+/// Die Id einer [`Weiche`](weiche::gerade::Weiche),
+/// [`SKurvenWeiche`](weiche::s_kurve::SKurvenWeiche) oder [`Kreuzung`](crate::kreuzung::Kreuzung).
+///
+/// Die Ids der verschiedenen Gleis-Arten sind nur innerhalb ihrer Art eindeutig.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GeradeWeicheId<W, S, K> {
+    /// Eine [`Weiche`](weiche::gerade::Weiche).
+    Weiche(W),
+    /// Eine [`SKurvenWeiche`](weiche::s_kurve::SKurvenWeiche).
+    SKurvenWeiche(S),
+    /// Eine [`Kreuzung`](crate::kreuzung::Kreuzung).
+    Kreuzung(K),
+}
+
+impl<W, S, K> GeradeWeicheId<W, S, K> {
+    /// Wende eine Funktion auf die enthaltene Id an.
+    ///
+    /// ## Errors
+    ///
+    /// Fehler einer der Funktionen.
+    pub fn try_map<W2, S2, K2, E>(
+        self,
+        weiche: impl FnOnce(W) -> Result<W2, E>,
+        s_kurven_weiche: impl FnOnce(S) -> Result<S2, E>,
+        kreuzung: impl FnOnce(K) -> Result<K2, E>,
+    ) -> Result<GeradeWeicheId<W2, S2, K2>, E> {
+        Ok(match self {
+            GeradeWeicheId::Weiche(id) => GeradeWeicheId::Weiche(weiche(id)?),
+            GeradeWeicheId::SKurvenWeiche(id) => {
+                GeradeWeicheId::SKurvenWeiche(s_kurven_weiche(id)?)
+            },
+            GeradeWeicheId::Kreuzung(id) => GeradeWeicheId::Kreuzung(kreuzung(id)?),
+        })
+    }
+}
+
+/// Die Id eines [`Kontaktes`](Kontakt), gespeichert in einer [`Gerade`](crate::gerade::Gerade)
+/// oder [`Kurve`](crate::kurve::Kurve).
+///
+/// Die Ids der verschiedenen Gleis-Arten sind nur innerhalb ihrer Art eindeutig.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum KontaktId<G, K> {
+    /// Ein Kontakt einer [`Gerade`](crate::gerade::Gerade).
+    Gerade(G),
+    /// Ein Kontakt einer [`Kurve`](crate::kurve::Kurve).
+    Kurve(K),
+}
+
+impl<G, K> KontaktId<G, K> {
+    /// Wende eine Funktion auf die enthaltene Id an.
+    ///
+    /// ## Errors
+    ///
+    /// Fehler einer der Funktionen.
+    pub fn try_map<G2, K2, E>(
+        self,
+        gerade: impl FnOnce(G) -> Result<G2, E>,
+        kurve: impl FnOnce(K) -> Result<K2, E>,
+    ) -> Result<KontaktId<G2, K2>, E> {
+        Ok(match self {
+            KontaktId::Gerade(id) => KontaktId::Gerade(gerade(id)?),
+            KontaktId::Kurve(id) => KontaktId::Kurve(kurve(id)?),
+        })
+    }
+}
+
+/// Verweise über Laufzeit-Ids ([`GleisId`]) und Namen.
+#[derive(Debug, Clone, Copy)]
+pub enum LaufzeitIds {}
+
+impl PlanIds for LaufzeitIds {
+    type Geschwindigkeit = geschwindigkeit::Name;
+    type Streckenabschnitt = streckenabschnitt::Name;
+    type GeradeWeiche = GeradeWeicheId<
+        GleisId<weiche::gerade::Weiche>,
+        GleisId<weiche::s_kurve::SKurvenWeiche>,
+        GleisId<Kreuzung>,
+    >;
+    type KurvenWeiche = GleisId<weiche::kurve::KurvenWeiche>;
+    type DreiwegeWeiche = GleisId<weiche::dreiwege::DreiwegeWeiche>;
+    type Kontakt = KontaktId<GleisId<Gerade>, GleisId<Kurve>>;
+}
+
+/// Verweise über die [`Repräsentation`] der Ids und Namen (speicherbar).
+#[derive(Debug, Clone, Copy)]
+pub enum SerialisiertIds {}
+
+impl PlanIds for SerialisiertIds {
+    type Geschwindigkeit = geschwindigkeit::Name;
+    type Streckenabschnitt = streckenabschnitt::Name;
+    type GeradeWeiche = GeradeWeicheId<Repräsentation, Repräsentation, Repräsentation>;
+    type KurvenWeiche = Repräsentation;
+    type DreiwegeWeiche = Repräsentation;
+    type Kontakt = KontaktId<Repräsentation, Repräsentation>;
+}
+
+/// Verweise über die Steuerungen selbst, siehe [`Aktion`].
+#[derive(Debug, Clone, Copy)]
+pub enum HandleIds {}
+
+impl PlanIds for HandleIds {
+    type Geschwindigkeit = Geschwindigkeit;
+    type Streckenabschnitt = Steuerung<Streckenabschnitt>;
+    type GeradeWeiche = Steuerung<GeradeWeiche>;
+    type KurvenWeiche = Steuerung<KurvenWeiche>;
+    type DreiwegeWeiche = Steuerung<DreiwegeWeiche>;
+    type Kontakt = Steuerung<Kontakt>;
+}
+
+/// Eine Aktion in einem Fahrplan, die Steuerungen über ihre Ids referenziert.
+pub type AktionMitIds = AktionMit<LaufzeitIds>;
+
+/// Ein Fahrplan, der Steuerungen über ihre Ids referenziert.
+pub type PlanMitIds = PlanMit<LaufzeitIds>;
+
+/// Serialisierbare Repräsentation einer Aktion in einem Fahrplan.
+pub type AktionSerialisiert = AktionMit<SerialisiertIds>;
+
 #[expect(
     clippy::module_name_repetitions,
     reason = "Verwende Konvention TypName->TypNameSerialisiert"
 )]
 /// Serialisierbare Repräsentation eines Fahrplans.
-pub type PlanSerialisiert = PlanEnum<AktionSerialisiert>;
+pub type PlanSerialisiert = PlanMit<SerialisiertIds>;
 
-impl Plan {
-    /// Serialisiere einen [`Plan`].
-    pub fn serialisiere(&self) -> PlanSerialisiert {
-        let Plan { aktionen, endlosschleife } = self;
-        PlanSerialisiert {
-            aktionen: aktionen.iter().map(Aktion::serialisiere).collect(),
-            endlosschleife: *endlosschleife,
+/// Konvertiere die Verweise eines Plans von `Von` nach `Nach`.
+pub trait Übersetzen<Von: PlanIds, Nach: PlanIds> {
+    /// Der Fehler, wenn ein Verweis nicht konvertiert werden kann.
+    type Fehler;
+
+    /// Konvertiere den Verweis auf eine [`Geschwindigkeit`].
+    ///
+    /// ## Errors
+    ///
+    /// Der Verweis kann nicht konvertiert werden.
+    fn geschwindigkeit(
+        &mut self,
+        geschwindigkeit: <Von as PlanIds>::Geschwindigkeit,
+    ) -> Result<<Nach as PlanIds>::Geschwindigkeit, Self::Fehler>;
+
+    /// Konvertiere den Verweis auf einen [`Streckenabschnitt`].
+    ///
+    /// ## Errors
+    ///
+    /// Der Verweis kann nicht konvertiert werden.
+    fn streckenabschnitt(
+        &mut self,
+        streckenabschnitt: <Von as PlanIds>::Streckenabschnitt,
+    ) -> Result<<Nach as PlanIds>::Streckenabschnitt, Self::Fehler>;
+
+    /// Konvertiere den Verweis auf eine gerade Weiche.
+    ///
+    /// ## Errors
+    ///
+    /// Der Verweis kann nicht konvertiert werden.
+    fn gerade_weiche(
+        &mut self,
+        weiche: <Von as PlanIds>::GeradeWeiche,
+    ) -> Result<<Nach as PlanIds>::GeradeWeiche, Self::Fehler>;
+
+    /// Konvertiere den Verweis auf eine [`KurvenWeiche`](weiche::kurve::KurvenWeiche).
+    ///
+    /// ## Errors
+    ///
+    /// Der Verweis kann nicht konvertiert werden.
+    fn kurven_weiche(
+        &mut self,
+        weiche: <Von as PlanIds>::KurvenWeiche,
+    ) -> Result<<Nach as PlanIds>::KurvenWeiche, Self::Fehler>;
+
+    /// Konvertiere den Verweis auf eine [`DreiwegeWeiche`](weiche::dreiwege::DreiwegeWeiche).
+    ///
+    /// ## Errors
+    ///
+    /// Der Verweis kann nicht konvertiert werden.
+    fn dreiwege_weiche(
+        &mut self,
+        weiche: <Von as PlanIds>::DreiwegeWeiche,
+    ) -> Result<<Nach as PlanIds>::DreiwegeWeiche, Self::Fehler>;
+
+    /// Konvertiere den Verweis auf einen [`Kontakt`].
+    ///
+    /// ## Errors
+    ///
+    /// Der Verweis kann nicht konvertiert werden.
+    fn kontakt(
+        &mut self,
+        kontakt: <Von as PlanIds>::Kontakt,
+    ) -> Result<<Nach as PlanIds>::Kontakt, Self::Fehler>;
+
+    /// Konvertiere die Verweise eines Plans.
+    ///
+    /// ## Errors
+    ///
+    /// Ein Verweis kann nicht konvertiert werden.
+    fn übersetze_plan(&mut self, plan: PlanMit<Von>) -> Result<PlanMit<Nach>, Self::Fehler> {
+        let PlanEnum { aktionen, endlosschleife } = plan;
+        let aktionen = aktionen
+            .into_iter()
+            .map(|aktion| self.übersetze_aktion(aktion))
+            .collect::<Result<_, _>>()?;
+        Ok(PlanEnum { aktionen, endlosschleife })
+    }
+
+    /// Konvertiere die Verweise einer Aktion.
+    ///
+    /// ## Errors
+    ///
+    /// Ein Verweis kann nicht konvertiert werden.
+    fn übersetze_aktion(
+        &mut self,
+        aktion: AktionMit<Von>,
+    ) -> Result<AktionMit<Nach>, Self::Fehler> {
+        Ok(match aktion {
+            AktionEnum::Geschwindigkeit(aktion) => AktionEnum::Geschwindigkeit(
+                aktion.try_map(|geschwindigkeit| self.geschwindigkeit(geschwindigkeit))?,
+            ),
+            AktionEnum::Streckenabschnitt(aktion) => AktionEnum::Streckenabschnitt(
+                aktion.try_map(|streckenabschnitt| self.streckenabschnitt(streckenabschnitt))?,
+            ),
+            AktionEnum::Schalten(aktion) => AktionEnum::Schalten(match aktion {
+                AnyAktionSchalten::SchalteGerade(AktionSchalten { weiche, richtung }) => {
+                    AnyAktionSchalten::SchalteGerade(AktionSchalten {
+                        weiche: self.gerade_weiche(weiche)?,
+                        richtung,
+                    })
+                },
+                AnyAktionSchalten::SchalteKurve(AktionSchalten { weiche, richtung }) => {
+                    AnyAktionSchalten::SchalteKurve(AktionSchalten {
+                        weiche: self.kurven_weiche(weiche)?,
+                        richtung,
+                    })
+                },
+                AnyAktionSchalten::SchalteDreiwege(AktionSchalten { weiche, richtung }) => {
+                    AnyAktionSchalten::SchalteDreiwege(AktionSchalten {
+                        weiche: self.dreiwege_weiche(weiche)?,
+                        richtung,
+                    })
+                },
+            }),
+            AktionEnum::Warten(aktion) => {
+                AktionEnum::Warten(aktion.try_map(|kontakt| self.kontakt(kontakt))?)
+            },
+            AktionEnum::Ausführen(plan) => AktionEnum::Ausführen(self.übersetze_plan(plan)?),
+        })
+    }
+}
+
+/// Konvertiert Laufzeit-Ids in ihre [`Repräsentation`] zum Speichern.
+#[derive(Debug, Clone, Copy)]
+pub struct IdsSerialisieren;
+
+impl IdsSerialisieren {
+    /// Erzeuge die serialisierbare Repräsentation eines Plans.
+    #[must_use]
+    pub fn plan(plan: PlanMitIds) -> PlanSerialisiert {
+        match IdsSerialisieren.übersetze_plan(plan) {
+            Ok(serialisiert) => serialisiert,
+            Err(fehler) => match fehler {},
         }
+    }
+}
+
+impl Übersetzen<LaufzeitIds, SerialisiertIds> for IdsSerialisieren {
+    type Fehler = Infallible;
+
+    fn geschwindigkeit(
+        &mut self,
+        geschwindigkeit: geschwindigkeit::Name,
+    ) -> Result<geschwindigkeit::Name, Infallible> {
+        Ok(geschwindigkeit)
+    }
+
+    fn streckenabschnitt(
+        &mut self,
+        streckenabschnitt: streckenabschnitt::Name,
+    ) -> Result<streckenabschnitt::Name, Infallible> {
+        Ok(streckenabschnitt)
+    }
+
+    fn gerade_weiche(
+        &mut self,
+        weiche: <LaufzeitIds as PlanIds>::GeradeWeiche,
+    ) -> Result<<SerialisiertIds as PlanIds>::GeradeWeiche, Infallible> {
+        weiche.try_map(
+            |id| Ok(id.repräsentation()),
+            |id| Ok(id.repräsentation()),
+            |id| Ok(id.repräsentation()),
+        )
+    }
+
+    fn kurven_weiche(
+        &mut self,
+        weiche: <LaufzeitIds as PlanIds>::KurvenWeiche,
+    ) -> Result<Repräsentation, Infallible> {
+        Ok(weiche.repräsentation())
+    }
+
+    fn dreiwege_weiche(
+        &mut self,
+        weiche: <LaufzeitIds as PlanIds>::DreiwegeWeiche,
+    ) -> Result<Repräsentation, Infallible> {
+        Ok(weiche.repräsentation())
+    }
+
+    fn kontakt(
+        &mut self,
+        kontakt: <LaufzeitIds as PlanIds>::Kontakt,
+    ) -> Result<<SerialisiertIds as PlanIds>::Kontakt, Infallible> {
+        kontakt.try_map(|id| Ok(id.repräsentation()), |id| Ok(id.repräsentation()))
     }
 }
 
 /// Die Steuerung einer [`Weiche`](weiche::gerade::Weiche),
 /// [`SKurvenWeiche`](weiche::s_kurve::SKurvenWeiche) und [`Kreuzung`](crate::kreuzung::Kreuzung).
-pub(crate) type GeradeWeiche = Weiche<weiche::gerade::Richtung, weiche::gerade::RichtungAnschlüsse>;
+pub type GeradeWeiche = Weiche<weiche::gerade::Richtung, weiche::gerade::RichtungAnschlüsse>;
 /// Die serialisierbare Steuerung einer [`Weiche`](weiche::gerade::Weiche),
 /// [`SKurvenWeiche`](weiche::s_kurve::SKurvenWeiche) und [`Kreuzung`](crate::kreuzung::Kreuzung).
-pub(crate) type GeradeWeicheSerialisiert =
+pub type GeradeWeicheSerialisiert =
     WeicheSerialisiert<weiche::gerade::Richtung, weiche::gerade::RichtungAnschlüsseSerialisiert>;
 /// Die Steuerung einer [`KurvenWeiche`](weiche::kurve::KurvenWeiche).
-pub(crate) type KurvenWeiche = Weiche<weiche::kurve::Richtung, weiche::kurve::RichtungAnschlüsse>;
+pub type KurvenWeiche = Weiche<weiche::kurve::Richtung, weiche::kurve::RichtungAnschlüsse>;
 /// Die serialisierbare Steuerung einer [`KurvenWeiche`](weiche::kurve::KurvenWeiche).
-pub(crate) type KurvenWeicheSerialisiert =
+pub type KurvenWeicheSerialisiert =
     WeicheSerialisiert<weiche::kurve::Richtung, weiche::kurve::RichtungAnschlüsseSerialisiert>;
 /// Die Steuerung einer [`DreiwegeWeiche`](weiche::dreiwege::DreiwegeWeiche).
-pub(crate) type DreiwegeWeiche =
+pub type DreiwegeWeiche =
     Weiche<weiche::dreiwege::RichtungInformation, weiche::dreiwege::RichtungAnschlüsse>;
 /// Die serialisierbare Steuerung einer [`DreiwegeWeiche`](weiche::dreiwege::DreiwegeWeiche).
-pub(crate) type DreiwegeWeicheSerialisiert = WeicheSerialisiert<
+pub type DreiwegeWeicheSerialisiert = WeicheSerialisiert<
     weiche::dreiwege::RichtungInformation,
     weiche::dreiwege::RichtungAnschlüsseSerialisiert,
 >;
-
-/// Mapping von der Zahl aus der serialisierten Darstellung zur jeweiligen Gleis-Steuerung.
-#[derive(Debug)]
-#[expect(missing_docs, reason = "Namen sind selbsterklärend.")]
-pub struct SteuerungMaps {
-    pub geschwindigkeiten: HashMap<GeschwindigkeitSerialisiert, Geschwindigkeit>,
-    pub streckenabschnitte: HashMap<OutputSerialisiert, Streckenabschnitt>,
-    pub gerade_weichen: HashMap<GeradeWeicheSerialisiert, GeradeWeiche>,
-    pub dreiwege_weichen: HashMap<DreiwegeWeicheSerialisiert, DreiwegeWeiche>,
-    pub kurven_weichen: HashMap<KurvenWeicheSerialisiert, KurvenWeiche>,
-    pub kontakte: HashMap<KontaktSerialisiert, Kontakt>,
-}
-
-impl SteuerungMaps {
-    /// Erzeuge eine neue, leere [`SteuerungMaps`].
-    #[must_use]
-    pub fn neu() -> SteuerungMaps {
-        SteuerungMaps {
-            geschwindigkeiten: HashMap::new(),
-            streckenabschnitte: HashMap::new(),
-            gerade_weichen: HashMap::new(),
-            dreiwege_weichen: HashMap::new(),
-            kurven_weichen: HashMap::new(),
-            kontakte: HashMap::new(),
-        }
-    }
-}
-
-/// Serialisierbare Repräsentation der nicht bekannten Anschlüsse.
-#[derive(Debug, Clone, zugkontrolle_macros::From)]
-pub enum UnbekannteAnschlüsse {
-    /// Anschlüsse eine [`Geschwindigkeit`].
-    Geschwindigkeit(UnbekannteGeschwindigkeit),
-    /// Anschlüsse eines [`Streckenabschnittes`](Streckenabschnitt).
-    Streckenabschnitte(UnbekannterStreckenabschnitt),
-    /// Anschlüsse einer [`Weiche`].
-    Weiche(AnyUnbekannteWeiche),
-    /// Anschlüsse eines [`Kontaktes`](Kontakt).
-    Kontakt(UnbekannterKontakt),
-}
-
-impl PlanSerialisiert {
-    /// Deserialisiere einen [`Plan`].
-    ///
-    /// ## Errors
-    ///
-    /// Fehler beim [`Deserialisieren`](Aktion::deserialisiere) einer [`Aktion`].
-    pub fn deserialisiere<Nachricht: 'static + From<Aktualisieren> + Send>(
-        self,
-        bekannte_steuerungen: &SteuerungMaps,
-        sender: &Sender<Nachricht>,
-    ) -> Result<Plan, UnbekannteAnschlüsse> {
-        let PlanSerialisiert { aktionen: aktionen_serialisiert, endlosschleife } = self;
-        let mut aktionen = Vec::new();
-        for aktion in aktionen_serialisiert {
-            let aktion = aktion.deserialisiere(bekannte_steuerungen, sender.clone())?;
-            aktionen.push(aktion);
-        }
-        Ok(Plan { aktionen, endlosschleife })
-    }
-}
 
 /// Eine Aktionen in einem Fahrplan.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -445,110 +715,60 @@ impl Ausführen for Aktion {
     }
 }
 
-/// Serialisierbare Repräsentation einer Aktion in einem Fahrplan.
-pub type AktionSerialisiert = AktionEnum<
-    AktionGeschwindigkeitSerialisiert,
-    AktionStreckenabschnittSerialisiert,
-    AnyAktionSchaltenSerialisiert,
-    AktionWartenSerialisiert,
->;
-
-impl Aktion {
-    /// Serialisiere eine [`Aktion`].
-    #[must_use]
-    pub fn serialisiere(&self) -> AktionSerialisiert {
-        match self {
-            Aktion::Geschwindigkeit(aktion) => {
-                AktionSerialisiert::Geschwindigkeit(aktion.serialisiere())
-            },
-            Aktion::Streckenabschnitt(aktion) => {
-                AktionSerialisiert::Streckenabschnitt(aktion.serialisiere())
-            },
-            Aktion::Schalten(aktion) => AktionSerialisiert::Schalten(aktion.serialisiere()),
-            Aktion::Warten(aktion) => AktionSerialisiert::Warten(aktion.serialisiere()),
-            Aktion::Ausführen(plan) => AktionSerialisiert::Ausführen(plan.serialisiere()),
-        }
-    }
+/// Eine Aktion mit einer [`Geschwindigkeit`].
+///
+/// Der Typ-Parameter `G` bestimmt, wie auf die [`Geschwindigkeit`] verwiesen wird.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum AktionGeschwindigkeit<G = Geschwindigkeit> {
+    /// Einstellen der Fahrgeschwindigkeit.
+    Geschwindigkeit {
+        /// Die Anschlüsse zur Steuerung der Geschwindigkeit.
+        geschwindigkeit: G,
+        /// Die neue Geschwindigkeit.
+        wert: u8,
+    },
+    /// Umdrehen der Fahrtrichtung.
+    Umdrehen {
+        /// Die Anschlüsse zur Steuerung der Geschwindigkeit.
+        geschwindigkeit: G,
+    },
+    /// Einstellen der Fahrtrichtung.
+    Fahrtrichtung {
+        /// Die Anschlüsse zur Steuerung der Geschwindigkeit.
+        geschwindigkeit: G,
+        /// Die neue Fahrtrichtung.
+        fahrtrichtung: Fahrtrichtung,
+    },
 }
 
-impl AktionSerialisiert {
-    /// Deserialisiere eine [`Aktion`] mithilfe bekannter Anschlüsse.
+impl<G> AktionGeschwindigkeit<G> {
+    /// Wende eine Funktion auf den Verweis auf die [`Geschwindigkeit`] an.
     ///
     /// ## Errors
     ///
-    /// Fehler beim Deserialisieren der Aktion.
-    pub fn deserialisiere<Nachricht: 'static + From<Aktualisieren> + Send>(
+    /// Fehler der Funktion.
+    pub fn try_map<G2, E>(
         self,
-        bekannte_steuerungen: &SteuerungMaps,
-        sender: Sender<Nachricht>,
-    ) -> Result<Aktion, UnbekannteAnschlüsse> {
-        let reserviert = match self {
-            AktionSerialisiert::Geschwindigkeit(aktion) => Aktion::Geschwindigkeit(
-                aktion.deserialisiere(&bekannte_steuerungen.geschwindigkeiten)?,
-            ),
-            AktionSerialisiert::Streckenabschnitt(aktion) => Aktion::Streckenabschnitt(
-                aktion.deserialisiere(&bekannte_steuerungen.streckenabschnitte, sender)?,
-            ),
-            AktionSerialisiert::Schalten(aktion) => Aktion::Schalten(aktion.deserialisiere(
-                &bekannte_steuerungen.gerade_weichen,
-                &bekannte_steuerungen.kurven_weichen,
-                &bekannte_steuerungen.dreiwege_weichen,
-                sender,
-            )?),
-            AktionSerialisiert::Warten(aktion) => {
-                Aktion::Warten(aktion.deserialisiere(&bekannte_steuerungen.kontakte, sender)?)
+        funktion: impl FnOnce(G) -> Result<G2, E>,
+    ) -> Result<AktionGeschwindigkeit<G2>, E> {
+        Ok(match self {
+            AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit, wert } => {
+                AktionGeschwindigkeit::Geschwindigkeit {
+                    geschwindigkeit: funktion(geschwindigkeit)?,
+                    wert,
+                }
             },
-            AktionSerialisiert::Ausführen(plan) => {
-                Aktion::Ausführen(plan.deserialisiere(bekannte_steuerungen, &sender)?)
+            AktionGeschwindigkeit::Umdrehen { geschwindigkeit } => {
+                AktionGeschwindigkeit::Umdrehen { geschwindigkeit: funktion(geschwindigkeit)? }
             },
-        };
-        Ok(reserviert)
+            AktionGeschwindigkeit::Fahrtrichtung { geschwindigkeit, fahrtrichtung } => {
+                AktionGeschwindigkeit::Fahrtrichtung {
+                    geschwindigkeit: funktion(geschwindigkeit)?,
+                    fahrtrichtung,
+                }
+            },
+        })
     }
-}
-
-/// Erstelle den Datentyp für eine Geschwindigkeits-Aktion oder seine serialisierbare
-/// Repräsentation.
-macro_rules! erstelle_aktion_geschwindigkeit {
-    (
-        $docstring: expr,
-        $type: ident,
-        $geschwindigkeit: ty,
-        $fahrtrichtung: ty;
-        $(
-            [$serialize: ident, $deserialize: ident]
-        )?
-    ) => {
-        #[doc = $docstring]
-        #[derive(zugkontrolle_macros::Debug, zugkontrolle_macros::Clone $(, $serialize, $deserialize)?)]
-        pub enum $type {
-            /// Einstellen der Fahrgeschwindigkeit.
-            Geschwindigkeit {
-                /// Die Anschlüsse zur Steuerung der Geschwindigkeit.
-                geschwindigkeit: $geschwindigkeit,
-                /// Die neue Geschwindigkeit.
-                wert: u8,
-            },
-            /// Umdrehen der Fahrtrichtung.
-            Umdrehen {
-                /// Die Anschlüsse zur Steuerung der Geschwindigkeit.
-                geschwindigkeit: $geschwindigkeit,
-            },
-            /// Einstellen der Fahrtrichtung.
-            Fahrtrichtung {
-                /// Die Anschlüsse zur Steuerung der Geschwindigkeit.
-                geschwindigkeit: $geschwindigkeit,
-                /// Die neue Fahrtrichtung.
-                fahrtrichtung: $fahrtrichtung,
-            },
-        }
-    };
-}
-
-erstelle_aktion_geschwindigkeit! {
-    "Eine Aktion mit einer [Geschwindigkeit].",
-    AktionGeschwindigkeit,
-    Geschwindigkeit,
-    Fahrtrichtung;
 }
 
 impl Ausführen for AktionGeschwindigkeit {
@@ -640,80 +860,6 @@ impl Ausführen for AktionGeschwindigkeit {
     }
 }
 
-erstelle_aktion_geschwindigkeit! {
-    "Serialisierbare Repräsentation für eine Aktion mit einer [Geschwindigkeit].",
-    AktionGeschwindigkeitSerialisiert,
-    GeschwindigkeitSerialisiert,
-    Fahrtrichtung;
-    [Serialize, Deserialize]
-}
-
-impl AktionGeschwindigkeit {
-    /// Serialisiere eine Aktion mit einer [`Geschwindigkeit`].
-    fn serialisiere(&self) -> AktionGeschwindigkeitSerialisiert {
-        match self {
-            AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit, wert } => {
-                AktionGeschwindigkeitSerialisiert::Geschwindigkeit {
-                    geschwindigkeit: geschwindigkeit.serialisiere(),
-                    wert: *wert,
-                }
-            },
-            AktionGeschwindigkeit::Umdrehen { geschwindigkeit } => {
-                AktionGeschwindigkeitSerialisiert::Umdrehen {
-                    geschwindigkeit: geschwindigkeit.serialisiere(),
-                }
-            },
-            AktionGeschwindigkeit::Fahrtrichtung { geschwindigkeit, fahrtrichtung } => {
-                AktionGeschwindigkeitSerialisiert::Fahrtrichtung {
-                    geschwindigkeit: geschwindigkeit.serialisiere(),
-                    fahrtrichtung: *fahrtrichtung,
-                }
-            },
-        }
-    }
-}
-
-/// Eine nicht bekannte [`Geschwindigkeit`] soll verwendet werden.
-#[derive(Debug, Clone)]
-pub struct UnbekannteGeschwindigkeit(pub GeschwindigkeitSerialisiert);
-
-impl AktionGeschwindigkeitSerialisiert {
-    /// Deserialisiere eine Aktion mit einer [`Geschwindigkeit`] mithilfe bekannter Anschlüsse.
-    ///
-    /// ## Errors
-    ///
-    /// Die Geschwindigkeit der Aktion ist nicht bekannt.
-    pub fn deserialisiere(
-        self,
-        bekannte_geschwindigkeiten: &HashMap<GeschwindigkeitSerialisiert, Geschwindigkeit>,
-    ) -> Result<AktionGeschwindigkeit, UnbekannteGeschwindigkeit> {
-        let aktion = match self {
-            AktionGeschwindigkeitSerialisiert::Geschwindigkeit { geschwindigkeit, wert } => {
-                let geschwindigkeit = bekannte_geschwindigkeiten
-                    .get(&geschwindigkeit)
-                    .ok_or(UnbekannteGeschwindigkeit(geschwindigkeit))?
-                    .clone();
-                AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit, wert }
-            },
-            AktionGeschwindigkeitSerialisiert::Umdrehen { geschwindigkeit } => {
-                let geschwindigkeit = bekannte_geschwindigkeiten
-                    .get(&geschwindigkeit)
-                    .ok_or(UnbekannteGeschwindigkeit(geschwindigkeit))?
-                    .clone();
-                AktionGeschwindigkeit::Umdrehen { geschwindigkeit }
-            },
-            AktionGeschwindigkeitSerialisiert::Fahrtrichtung { geschwindigkeit, fahrtrichtung } => {
-                let geschwindigkeit = bekannte_geschwindigkeiten
-                    .get(&geschwindigkeit)
-                    .ok_or(UnbekannteGeschwindigkeit(geschwindigkeit))?
-                    .clone();
-                AktionGeschwindigkeit::Fahrtrichtung { geschwindigkeit, fahrtrichtung }
-            },
-        };
-        Ok(aktion)
-    }
-}
-
 /// Eine Aktion mit einem [`Streckenabschnitt`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AktionStreckenabschnitt<S = Steuerung<Streckenabschnitt>> {
@@ -725,10 +871,6 @@ pub enum AktionStreckenabschnitt<S = Steuerung<Streckenabschnitt>> {
         fließend: Fließend,
     },
 }
-
-/// Serialisierbare Repräsentation einer Aktion mit einem [`Streckenabschnitt`].
-pub type AktionStreckenabschnittSerialisiert =
-    AktionStreckenabschnitt<StreckenabschnittSerialisiert>;
 
 impl_ausführen_simple! {
     AktionStreckenabschnitt,
@@ -742,50 +884,6 @@ impl AktionStreckenabschnitt {
     fn ausführen_aux(&mut self) -> Result<(), zugkontrolle_anschluss::Fehler> {
         let AktionStreckenabschnitt::Strom { streckenabschnitt, fließend } = self;
         streckenabschnitt.as_mut().strom(*fließend)
-    }
-
-    /// Serialisiere eine Aktion mit einem [`Streckenabschnitt`].
-    #[must_use]
-    pub fn serialisiere(&self) -> AktionStreckenabschnittSerialisiert {
-        match self {
-            AktionStreckenabschnitt::Strom { streckenabschnitt, fließend } => {
-                AktionStreckenabschnittSerialisiert::Strom {
-                    streckenabschnitt: streckenabschnitt.as_ref().serialisiere(),
-                    fließend: *fließend,
-                }
-            },
-        }
-    }
-}
-
-/// Ein nicht bekannter [`Streckenabschnitt`] soll verwendet werden.
-#[derive(Debug, Clone)]
-pub struct UnbekannterStreckenabschnitt(pub StreckenabschnittSerialisiert);
-
-impl AktionStreckenabschnittSerialisiert {
-    /// Deserialisiere eine Aktion mit einem [`Streckenabschnitt`] mithilfe bekannter Anschlüsse.
-    ///
-    /// ## Errors
-    ///
-    /// Der Streckenabschnitt der Aktion ist nicht bekannt.
-    pub fn deserialisiere<Nachricht: 'static + From<Aktualisieren> + Send>(
-        self,
-        bekannte_streckenabschnitte: &HashMap<OutputSerialisiert, Streckenabschnitt>,
-        sender: Sender<Nachricht>,
-    ) -> Result<AktionStreckenabschnitt, UnbekannterStreckenabschnitt> {
-        let aktion = match self {
-            AktionStreckenabschnittSerialisiert::Strom { streckenabschnitt, fließend } => {
-                let streckenabschnitt = bekannte_streckenabschnitte
-                    .get(streckenabschnitt.anschluss_ref())
-                    .ok_or(UnbekannterStreckenabschnitt(streckenabschnitt))?
-                    .clone();
-                AktionStreckenabschnitt::Strom {
-                    streckenabschnitt: Steuerung::neu(streckenabschnitt, (sender, Nachricht::from)),
-                    fließend,
-                }
-            },
-        };
-        Ok(aktion)
     }
 }
 
@@ -837,72 +935,6 @@ impl Ausführen for AnyAktionSchalten {
     }
 }
 
-/// Serialisierbare Repräsentation für eine Aktion mit einer [`Weiche`].
-pub type AnyAktionSchaltenSerialisiert = AnyAktionSchalten<
-    GeradeWeicheSerialisiert,
-    KurvenWeicheSerialisiert,
-    DreiwegeWeicheSerialisiert,
->;
-
-impl AnyAktionSchalten {
-    /// Serialisiere eine Aktion mit einer [`Weiche`].
-    #[must_use]
-    pub fn serialisiere(&self) -> AnyAktionSchaltenSerialisiert {
-        match self {
-            AnyAktionSchalten::SchalteGerade(aktion) => {
-                AnyAktionSchaltenSerialisiert::SchalteGerade(aktion.serialisiere())
-            },
-            AnyAktionSchalten::SchalteKurve(aktion) => {
-                AnyAktionSchaltenSerialisiert::SchalteKurve(aktion.serialisiere())
-            },
-            AnyAktionSchalten::SchalteDreiwege(aktion) => {
-                AnyAktionSchaltenSerialisiert::SchalteDreiwege(aktion.serialisiere())
-            },
-        }
-    }
-}
-
-/// Eine nicht bekannten [`Weiche`] soll verwendet werden.
-#[derive(Debug, Clone, zugkontrolle_macros::From)]
-pub enum AnyUnbekannteWeiche {
-    /// Anschlüsse einer [`Weiche`](weiche::gerade::Weiche),
-    /// [`SKurvenWeiche`](weiche::s_kurve::SKurvenWeiche)
-    /// oder [`Kreuzung`](crate::gleis::kreuzung::Kreuzung).
-    Gerade(UnbekannteWeiche<GeradeWeicheSerialisiert>),
-    /// Anschlüsse einer [`KurvenWeiche`](weiche::kurve::KurvenWeiche).
-    Kurve(UnbekannteWeiche<KurvenWeicheSerialisiert>),
-    /// Anschlüsse einer [`DreiwegeWeiche`](weiche::dreiwege::DreiwegeWeiche).
-    Dreiwege(UnbekannteWeiche<DreiwegeWeicheSerialisiert>),
-}
-
-impl AnyAktionSchaltenSerialisiert {
-    /// Deserialisiere eine Aktion mit einer [`Weiche`] mithilfe bekannter Anschlüsse.
-    ///
-    /// ## Errors
-    ///
-    /// Die Weiche der Aktion ist nicht bekannt.
-    pub fn deserialisiere<Nachricht: 'static + From<Aktualisieren> + Send>(
-        self,
-        gerade_weichen: &HashMap<GeradeWeicheSerialisiert, GeradeWeiche>,
-        kurven_weichen: &HashMap<KurvenWeicheSerialisiert, KurvenWeiche>,
-        dreiwege_weichen: &HashMap<DreiwegeWeicheSerialisiert, DreiwegeWeiche>,
-        sender: Sender<Nachricht>,
-    ) -> Result<AnyAktionSchalten, AnyUnbekannteWeiche> {
-        let aktion = match self {
-            AnyAktionSchaltenSerialisiert::SchalteGerade(aktion) => {
-                AnyAktionSchalten::SchalteGerade(aktion.deserialisiere(gerade_weichen, sender)?)
-            },
-            AnyAktionSchaltenSerialisiert::SchalteKurve(aktion) => {
-                AnyAktionSchalten::SchalteKurve(aktion.deserialisiere(kurven_weichen, sender)?)
-            },
-            AnyAktionSchaltenSerialisiert::SchalteDreiwege(aktion) => {
-                AnyAktionSchalten::SchalteDreiwege(aktion.deserialisiere(dreiwege_weichen, sender)?)
-            },
-        };
-        Ok(aktion)
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 /// Schalten einer [`Weiche`].
 pub struct AktionSchalten<Weiche, Richtung> {
@@ -946,44 +978,6 @@ where
     }
 }
 
-impl<Weiche, Richtung: Clone> AktionSchalten<Steuerung<Weiche>, Richtung> {
-    /// Serialisiere eine Aktion mit einer [`Weiche`].
-    pub fn serialisiere<WeicheSerialisiert>(&self) -> AktionSchalten<WeicheSerialisiert, Richtung>
-    where
-        Weiche: Serialisiere<WeicheSerialisiert>,
-        WeicheSerialisiert:,
-    {
-        let AktionSchalten { weiche, richtung } = self;
-        AktionSchalten { weiche: weiche.as_ref().serialisiere(), richtung: richtung.clone() }
-    }
-}
-
-/// Eine nicht bekannten [`Weiche`] soll verwendet werden.
-#[derive(Debug, Clone)]
-pub struct UnbekannteWeiche<S>(pub S);
-
-impl<S, Richtung> AktionSchalten<S, Richtung> {
-    /// Deserialisiere eine Aktion mit einer [`Weiche`] mithilfe bekannter Anschlüsse.
-    ///
-    /// ## Errors
-    ///
-    /// Die Weiche der Aktion ist nicht bekannt.
-    pub fn deserialisiere<Weiche, Nachricht>(
-        self,
-        bekannte_weichen: &HashMap<S, Weiche>,
-        sender: Sender<Nachricht>,
-    ) -> Result<AktionSchalten<Steuerung<Weiche>, Richtung>, UnbekannteWeiche<S>>
-    where
-        S: Eq + Hash,
-        Weiche: Clone,
-        Nachricht: 'static + From<Aktualisieren> + Send,
-    {
-        let AktionSchalten { weiche, richtung } = self;
-        let weiche = bekannte_weichen.get(&weiche).ok_or(UnbekannteWeiche(weiche))?.clone();
-        Ok(AktionSchalten { weiche: Steuerung::neu(weiche, (sender, Nachricht::from)), richtung })
-    }
-}
-
 /// Eine Warte-Aktion.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AktionWarten<K = Steuerung<Kontakt>> {
@@ -1002,9 +996,6 @@ pub enum AktionWarten<K = Steuerung<Kontakt>> {
 
 impl_ausführen_simple! {AktionWarten, ausführen_aux, RecvError, "einer Warte-Aktion"}
 
-/// Serialisierbare Repräsentation einer Warte-Aktion.
-pub type AktionWartenSerialisiert = AktionWarten<KontaktSerialisiert>;
-
 impl AktionWarten {
     /// Warte auf das [`Trigger`](crate::anschluss::trigger::Trigger)-Event eines Kontaktes,
     /// oder bis eine bestimmte [`Zeitspanne`](Duration) abgelaufen ist.
@@ -1017,45 +1008,137 @@ impl AktionWarten {
         }
         Ok(())
     }
-
-    /// Serialisiere eine Warte-Aktion.
-    #[must_use]
-    pub fn serialisiere(&self) -> AktionWartenSerialisiert {
-        match self {
-            AktionWarten::WartenAuf { kontakt } => {
-                AktionWartenSerialisiert::WartenAuf { kontakt: kontakt.as_ref().serialisiere() }
-            },
-            AktionWarten::WartenFür { zeit } => {
-                AktionWartenSerialisiert::WartenFür { zeit: *zeit }
-            },
-        }
-    }
 }
 
-/// Ein nicht bekannter [`Kontakt`] soll verwendet werden.
-#[derive(Debug, Clone)]
-pub struct UnbekannterKontakt(pub KontaktSerialisiert);
-
-impl AktionWartenSerialisiert {
-    /// Deserialisiere eine Warte-Aktion mithilfe bekannter [`Kontakte`](Kontakt).
+impl<S> AktionStreckenabschnitt<S> {
+    /// Wende eine Funktion auf den Verweis auf den [`Streckenabschnitt`] an.
     ///
     /// ## Errors
     ///
-    /// Der Kontakt] der Aktion ist nicht bekannt.
-    pub fn deserialisiere<Nachricht: 'static + From<Aktualisieren> + Send>(
+    /// Fehler der Funktion.
+    pub fn try_map<S2, E>(
         self,
-        kontakte: &HashMap<KontaktSerialisiert, Kontakt>,
-        sender: Sender<Nachricht>,
-    ) -> Result<AktionWarten, UnbekannterKontakt> {
-        let aktion = match self {
-            AktionWartenSerialisiert::WartenAuf { kontakt } => {
-                let kontakt = kontakte.get(&kontakt).ok_or(UnbekannterKontakt(kontakt))?.clone();
-                AktionWarten::WartenAuf {
-                    kontakt: Steuerung::neu(kontakt, (sender, Nachricht::from)),
-                }
+        funktion: impl FnOnce(S) -> Result<S2, E>,
+    ) -> Result<AktionStreckenabschnitt<S2>, E> {
+        let AktionStreckenabschnitt::Strom { streckenabschnitt, fließend } = self;
+        Ok(AktionStreckenabschnitt::Strom {
+            streckenabschnitt: funktion(streckenabschnitt)?,
+            fließend,
+        })
+    }
+}
+
+impl<K> AktionWarten<K> {
+    /// Wende eine Funktion auf den Verweis auf den [`Kontakt`] an.
+    ///
+    /// ## Errors
+    ///
+    /// Fehler der Funktion.
+    pub fn try_map<K2, E>(
+        self,
+        funktion: impl FnOnce(K) -> Result<K2, E>,
+    ) -> Result<AktionWarten<K2>, E> {
+        Ok(match self {
+            AktionWarten::WartenAuf { kontakt } => {
+                AktionWarten::WartenAuf { kontakt: funktion(kontakt)? }
             },
-            AktionWartenSerialisiert::WartenFür { zeit } => AktionWarten::WartenFür { zeit },
+            AktionWarten::WartenFür { zeit } => AktionWarten::WartenFür { zeit },
+        })
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use std::time::Duration;
+
+    use bincode_next::{
+        config::standard,
+        serde::{decode_from_slice, encode_to_vec},
+    };
+    use zugkontrolle_anschluss::polarität::Fließend;
+    use zugkontrolle_id::GleisId;
+
+    use super::{
+        AktionEnum, AktionGeschwindigkeit, AktionMitIds, AktionSchalten, AktionStreckenabschnitt,
+        AktionWarten, AnyAktionSchalten, GeradeWeicheId, IdsSerialisieren, KontaktId, PlanEnum,
+        PlanMitIds, PlanSerialisiert,
+    };
+    use crate::{
+        gerade::Gerade,
+        kreuzung::Kreuzung,
+        steuerung::{geschwindigkeit, streckenabschnitt},
+        weiche::{self, dreiwege::DreiwegeWeiche, gerade::Weiche, kurve::KurvenWeiche},
+    };
+
+    /// Erzeuge einen Plan, der alle Aktions-Arten (inklusive verschachteltem Plan) enthält.
+    fn beispiel_plan() -> PlanMitIds {
+        let innerer_plan = PlanEnum {
+            aktionen: vec![AktionMitIds::Warten(AktionWarten::WartenFür {
+                zeit: Duration::from_millis(5),
+            })],
+            endlosschleife: true,
         };
-        Ok(aktion)
+        PlanEnum {
+            aktionen: vec![
+                AktionEnum::Geschwindigkeit(AktionGeschwindigkeit::Geschwindigkeit {
+                    geschwindigkeit: geschwindigkeit::Name("Geschwindigkeit".into()),
+                    wert: 7,
+                }),
+                AktionEnum::Streckenabschnitt(AktionStreckenabschnitt::Strom {
+                    streckenabschnitt: streckenabschnitt::Name("Strecke".into()),
+                    fließend: Fließend::Fließend,
+                }),
+                AktionEnum::Schalten(AnyAktionSchalten::SchalteGerade(AktionSchalten {
+                    weiche: GeradeWeicheId::Kreuzung(
+                        GleisId::<Kreuzung>::neu().expect("Id verfügbar"),
+                    ),
+                    richtung: weiche::gerade::Richtung::Kurve,
+                })),
+                AktionEnum::Schalten(AnyAktionSchalten::SchalteKurve(AktionSchalten {
+                    weiche: GleisId::<KurvenWeiche>::neu().expect("Id verfügbar"),
+                    richtung: weiche::kurve::Richtung::Innen,
+                })),
+                AktionEnum::Schalten(AnyAktionSchalten::SchalteDreiwege(AktionSchalten {
+                    weiche: GleisId::<DreiwegeWeiche>::neu().expect("Id verfügbar"),
+                    richtung: weiche::dreiwege::Richtung::Links,
+                })),
+                AktionEnum::Warten(AktionWarten::WartenAuf {
+                    kontakt: KontaktId::Gerade(GleisId::<Gerade>::neu().expect("Id verfügbar")),
+                }),
+                AktionEnum::Ausführen(innerer_plan),
+            ],
+            endlosschleife: false,
+        }
+    }
+
+    #[test]
+    fn plan_id_serde_roundtrip() {
+        // Ids werden nicht gespeichert, nur ihre Repräsentation.
+        let weiche_id = GleisId::<Weiche>::neu().expect("Id verfügbar");
+        let plan = PlanEnum {
+            aktionen: vec![AktionEnum::Schalten(AnyAktionSchalten::SchalteGerade(
+                AktionSchalten {
+                    weiche: GeradeWeicheId::Weiche(weiche_id.clone()),
+                    richtung: weiche::gerade::Richtung::Gerade,
+                },
+            ))],
+            endlosschleife: false,
+        };
+        let serialisiert = IdsSerialisieren::plan(plan);
+        assert!(matches!(
+            serialisiert.aktionen.as_slice(),
+            [AktionEnum::Schalten(AnyAktionSchalten::SchalteGerade(AktionSchalten {
+                weiche: GeradeWeicheId::Weiche(repräsentation),
+                richtung: _,
+            }))] if *repräsentation == weiche_id.repräsentation()
+        ));
+
+        let beispiel = IdsSerialisieren::plan(beispiel_plan());
+        let bytes = encode_to_vec(&beispiel, standard()).expect("Plan serialisierbar");
+        let (gelesen, gelesene_bytes): (PlanSerialisiert, usize) =
+            decode_from_slice(&bytes, standard()).expect("Plan deserialisierbar");
+        assert_eq!(gelesene_bytes, bytes.len());
+        assert_eq!(format!("{beispiel:?}"), format!("{gelesen:?}"));
+        assert_eq!(gelesen.aktionen.len(), 7);
     }
 }

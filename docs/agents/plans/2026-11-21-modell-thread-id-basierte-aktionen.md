@@ -52,7 +52,7 @@ Grundlage: `docs/agents/research/2026-11-21-plan-ausfuehren-arc-mutex.md`
 
 ## Desired End State
 
-- `PlanId`/`AktionId` (Laufzeit, `GleisId`) und `PlanSerialisiert`/`AktionSerialisiert` (`Repräsentation`) ohne Handles.
+- `PlanMitIds`/`AktionMitIds` (Laufzeit, `GleisId`) und `PlanSerialisiert`/`AktionSerialisiert` (`Repräsentation`) ohne Handles.
 - `zugkontrolle_gleis::modell`: `Modell::starten(lager, sender) -> ModellHandle`. GUI sendet `Befehl`, Modell sendet `Ereignis`
   (als `Nachricht` über den bestehenden `Sender`). Aktionen/Pläne laufen im Modell-Thread, abbrechbar.
 - `Zustand` (GUI) enthält nur Beschreibung + Status; Speichern benötigt keine Hardware; Zeichnen/Widgets lesen die Kopie.
@@ -104,7 +104,7 @@ Dateien (Auswahl):
 - `Cargo.toml` - `smol` als workspace-dependency; `zugkontrolle-gleis/Cargo.toml` nutzt sie
 - `zugkontrolle-gleis/src`
   - `modell.rs` (+ Untermodule) - **neu**: `Befehl`, `Ereignis`, `Status`, `ModellHandle`, Modell-Schleife, Geräte-Registries, async Abläufe
-  - `steuerung/plan.rs` - `PlanId`/`AktionId`/Serialisiert, Id-Enums; handle-basierte `Aktion`/`Plan`/`Ausführen` entfallen
+  - `steuerung/plan.rs` - `PlanMitIds`/`AktionMitIds`/Serialisiert, Id-Enums; handle-basierte `Aktion`/`Plan`/`Ausführen` entfallen
   - `steuerung/{geschwindigkeit,streckenabschnitt,weiche,kontakt}.rs` - mutex-frei, `&mut`-Methoden für Teilschritte
   - `steuerung/aktualisieren.rs` - `Steuerung<T>` entfernt; `MitSteuerung` ohne `sender`
   - `steuerung/status.rs` (oder in `modell`) - `GeschwindigkeitStatus`, `StreckenabschnittStatus`, `KontaktAnzeige`; `MitRichtung`/`MitKontakt` für Anzeige-Typen
@@ -123,8 +123,8 @@ enum Befehl {
     GleisSteuerung { gleis: AnyId, steuerung: Option<AnyIdSteuerungSerialisiert>, antwort: Antwort<Result<Status, Box<SteuerungAktualisierenFehler>>> },
     Laden { geschwindigkeiten, streckenabschnitte, gleis_steuerungen, antwort: Antwort<LadenErgebnis> },
     // Betrieb
-    AktionAusführen { id: AusführungsId, aktion: AktionId, einstellungen: Einstellungen },
-    PlanAusführen   { id: AusführungsId, plan: PlanId,   einstellungen: Einstellungen },
+    AktionAusführen { id: AusführungsId, aktion: AktionMitIds, einstellungen: Einstellungen },
+    PlanAusführen   { id: AusführungsId, plan: PlanMitIds,   einstellungen: Einstellungen },
     Abbrechen(AusführungsId),
 }
 // Befehle an Geräte-Tasks (je Gerät ein enum; `antwort: Antwort<Result<(), Fehler>>`)
@@ -183,28 +183,28 @@ Abläufe (jeweils im Task des betroffenen Geräts, sequentiell in dessen Queue):
 Dependencies: keine.
 
 Pläne bestehen aus Ids und werden mit stabilen Schlüsseln gespeichert. Die Ausführung bleibt vorerst handle-basiert; `Plan`s
-werden bei Bedarf über `Zustand::löse_auf` aus `PlanId` erzeugt. Keine Verhaltensänderung für den Benutzer.
+werden bei Bedarf über `Zustand::verknüpfe` aus `PlanMitIds` erzeugt. Keine Verhaltensänderung für den Benutzer.
 
 **Tasks**:
-- [ ] `plan.rs`: `AktionGeschwindigkeit` über Typ-Parameter für den Geschwindigkeits-Verweis generalisieren (Makro `erstelle_aktion_geschwindigkeit!`).
-- [ ] `plan.rs`: Id-Enums `GeradeWeicheId`, `KurvenWeicheId`, `DreiwegeWeicheId`, `KontaktId` (generisch über Id-Typ) und Aliase
-  `AktionId`/`PlanId` (Laufzeit) sowie `AktionSerialisiert`/`PlanSerialisiert` (serialisiert); handle-basierte `Aktion`/`Plan`
+- [x] `plan.rs`: `AktionGeschwindigkeit` über Typ-Parameter für den Geschwindigkeits-Verweis generalisieren (Makro `erstelle_aktion_geschwindigkeit!`).
+- [x] `plan.rs`: Id-Enums `GeradeWeicheId`, `KurvenWeicheId`, `DreiwegeWeicheId`, `KontaktId` (generisch über Id-Typ) und Aliase
+  `AktionMitIds`/`PlanMitIds` (Laufzeit) sowie `AktionSerialisiert`/`PlanSerialisiert` (serialisiert); handle-basierte `Aktion`/`Plan`
   behalten ihren Namen für die Ausführung.
-- [ ] `plan.rs`: `SteuerungMaps`, `PlanSerialisiert::deserialisiere`, `UnbekannteAnschlüsse` ersetzen durch Fehlertyp für unbekannte Ids/Namen.
-- [ ] `gleise/daten.rs`: `Zustand::pläne: HashMap<plan::Name, PlanId>`; `Zustand::löse_auf(&PlanId, sender) -> Result<Plan, AuflösenFehler>`
+- [x] `plan.rs`: `SteuerungMaps`, `PlanSerialisiert::deserialisiere`, `UnbekannteAnschlüsse` ersetzen durch Fehlertyp für unbekannte Ids/Namen.
+- [x] `gleise/daten.rs`: `Zustand::pläne: HashMap<plan::Name, PlanMitIds>`; `Zustand::verknüpfe(&PlanMitIds, sender) -> Result<Plan, VerknüpfenFehler>`
   (Name→Handle in `geschwindigkeiten`/`streckenabschnitte`, `GleisId`→Handle über `mit_any_id!`).
-- [ ] `gleise/daten/de_serialisieren.rs`: Pläne mit `IdMaps` (`Repräsentation → GleisId`) deserialisieren, beim Speichern `repräsentation()` schreiben; `SteuerungMaps`-Befüllung entfernen.
-- [ ] `gleise/daten/v6.rs` + `v4/plan.rs`: v4→v6 Plankonvertierung in die `TryFrom` für `ZustandSerialisiert` verlegen; Weiche/Kontakt: Gleis suchen, dessen serialisierte Steuerung
+- [x] `gleise/daten/de_serialisieren.rs`: Pläne mit `IdMaps` (`Repräsentation → GleisId`) deserialisieren, beim Speichern `repräsentation()` schreiben; `SteuerungMaps`-Befüllung entfernen.
+- [x] `gleise/daten/v6.rs` + `v4/plan.rs`: v4→v6 Plankonvertierung in die `TryFrom` für `ZustandSerialisiert` verlegen; Weiche/Kontakt: Gleis suchen, dessen serialisierte Steuerung
   (ohne `richtung`) dem alten Schlüssel entspricht; Streckenabschnitt/Geschwindigkeit: alten Anschluss-Schlüssel auf `Name` abbilden; Fehler als `LadenFehler`.
-- [ ] `ChangeLog.md`, Modul-Docs aktualisieren.
+- [x] `ChangeLog.md`, Modul-Docs aktualisieren.
 
 **Automated Verification**:
-- [ ] `plan::test::plan_id_serde_roundtrip` (Unit): `PlanSerialisiert` ⇄ serde.
-- [ ] `de_serialisieren::test::plan_roundtrip_ids` (Unit): speichern → laden, Ids zeigen auf dieselben Gleise/Namen.
-- [ ] `de_serialisieren::test::plan_unbekannte_id_ladefehler` (Unit): unbekannte Referenz ⇒ `LadenFehler`, Plan übersprungen.
-- [ ] `v6::test::v4_plan_zu_ids` (Unit): Weiche, Kontakt, Streckenabschnitt, Geschwindigkeit; unbekannter Schlüssel ⇒ Fehler.
-- [ ] `daten::test::löse_auf_findet_handles` (Unit): `löse_auf` liefert ausführbaren `Plan`; entfernte Gleise/Namen ⇒ Fehler.
-- [ ] `cargo fmt --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` passes.
+- [x] `plan::test::plan_id_serde_roundtrip` (Unit): `PlanSerialisiert` ⇄ serde.
+- [x] `de_serialisieren::test::plan_roundtrip_ids` (Unit): speichern → laden, Ids zeigen auf dieselben Gleise/Namen.
+- [x] `de_serialisieren::test::plan_unbekannte_id_ladefehler` (Unit): unbekannte Referenz ⇒ `LadenFehler`, Plan übersprungen.
+- [x] `v6::test::v4_plan_zu_ids` (Unit): Weiche, Kontakt, Streckenabschnitt, Geschwindigkeit; unbekannter Schlüssel ⇒ Fehler.
+- [x] `daten::test::verknüpfe_findet_handles` (Unit): `verknüpfe` liefert ausführbaren `Plan`; entfernte Gleise/Namen ⇒ Fehler.
+- [x] `cargo fmt --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` passes.
 
 **Manual Verification**: omitted (keine benutzersichtbare Änderung; Speichern/Laden wird in Phase 2 geprüft).
 
@@ -240,7 +240,7 @@ Task-Gruppen A–F können jeweils als eigener Commit umgesetzt werden, die Phas
   Gleis entfernen (`Befehl::GleisSteuerung{None}`), `laden` zweistufig (siehe Migration Notes), `speichern` aus der Kopie; Antworten per `Task::perform`.
 - [ ] **F – Anwendung/Klicks**: `Zugkontrolle` hält `ModellHandle`; `aktion_ausführen`/`async_aktion_ausführen` und das `lager`-Feld entfallen; Klicks (`gleise/update.rs`) und Widget (`AktionGeschwindigkeit` mit `Name`)
   senden `Befehl::AktionAusführen` mit Ids; `src/main.rs` übergibt `Lager` an das Modell; `AsyncNachricht`/`Aktualisieren`-Pfad für Steuerungen entfernen
-  (Kontakt-Level läuft über `Status`); `aktualisieren::Steuerung<T>` löschen, `MitSteuerung::steuerung_mut` ohne `sender`; handle-basierte `Aktion`/`Plan`/`Ausführen`/`async_ausführen!` und `Zustand::löse_auf` löschen.
+  (Kontakt-Level läuft über `Status`); `aktualisieren::Steuerung<T>` löschen, `MitSteuerung::steuerung_mut` ohne `sender`; handle-basierte `Aktion`/`Plan`/`Ausführen`/`async_ausführen!` und `Zustand::verknüpfe` löschen.
 - [ ] Docs (Modul-Docs `modell`, `plan`), `ChangeLog.md` aktualisieren.
 
 **Automated Verification** (Modell-Tests mit `smol::future::block_on`, Build ohne `raspi`):

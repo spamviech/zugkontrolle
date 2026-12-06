@@ -2,26 +2,35 @@
 
 #![expect(clippy::pub_use, reason = "Erlaube einfache Anpassung der Typsignaturen.")]
 
-use std::{fmt::Debug, time::Duration};
+use std::{collections::HashMap, fmt::Debug, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use zugkontrolle_anschluss::polarität::Fließend;
 pub use zugkontrolle_gleis::steuerung::plan::Name;
 use zugkontrolle_gleis::{
     steuerung::{
-        geschwindigkeit::{Fahrtrichtung, LeiterSerialisiert},
+        aktualisieren::MitSteuerung,
+        geschwindigkeit::{self as v6_geschwindigkeit, Fahrtrichtung, LeiterSerialisiert},
         kontakt::KontaktSerialisiert,
-        plan::{self as v6, AktionSchalten},
-        streckenabschnitt::StreckenabschnittSerialisiert,
+        plan::{self as v6, AktionSchalten, GeradeWeicheId, KontaktId, PlanIds, Übersetzen},
+        streckenabschnitt::{self as v6_streckenabschnitt, StreckenabschnittSerialisiert},
+        weiche::WeicheSerialisiert,
     },
     weiche::{
         self, dreiwege::DreiwegeWeicheSerialisiert,
         gerade::WeicheSerialisiert as GeradeWeicheSerialisiert, kurve::KurvenWeicheSerialisiert,
     },
 };
+use zugkontrolle_id::Repräsentation;
 use zugkontrolle_util::void::Void;
 
-use crate::daten::v4::geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter};
+use crate::daten::{
+    v4::{
+        GleisSerialisiert, GleiseDatenSerialisiert,
+        geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
+    },
+    v6::StreckenabschnittMapSerialisiert,
+};
 
 /// Eine Weichen-Aktion eines älteren Plans besitzt keine Steuerung.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +39,58 @@ pub struct FehlendeWeichensteuerung {
     pub weichenart: &'static str,
     /// Der Name des Plans, falls bekannt.
     pub plan: Option<Name>,
+}
+
+/// Ein älterer Plan referenziert eine Steuerung, die es nicht (mehr) gibt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnbekannteReferenz {
+    /// Die Art der Steuerung.
+    pub art: &'static str,
+    /// Der Name des Plans, falls bekannt.
+    pub plan: Option<Name>,
+}
+
+/// Fehler beim Konvertieren eines älteren Plans.
+#[derive(Debug, Clone, PartialEq, Eq, zugkontrolle_macros::From)]
+pub enum PlanKonvertierenFehler {
+    /// Eine Weichen-Aktion in einem älteren Plan hat keine Steuerung.
+    FehlendeWeichensteuerung(FehlendeWeichensteuerung),
+    /// Der Plan referenziert eine unbekannte Steuerung.
+    UnbekannteReferenz(UnbekannteReferenz),
+}
+
+impl PlanKonvertierenFehler {
+    /// Setze den Namen des Plans, in dem der Fehler aufgetreten ist.
+    #[must_use]
+    pub fn mit_plan(self, plan: Name) -> Self {
+        match self {
+            PlanKonvertierenFehler::FehlendeWeichensteuerung(fehler) => {
+                PlanKonvertierenFehler::FehlendeWeichensteuerung(FehlendeWeichensteuerung {
+                    plan: Some(plan),
+                    ..fehler
+                })
+            },
+            PlanKonvertierenFehler::UnbekannteReferenz(fehler) => {
+                PlanKonvertierenFehler::UnbekannteReferenz(UnbekannteReferenz {
+                    plan: Some(plan),
+                    ..fehler
+                })
+            },
+        }
+    }
+}
+
+/// Zwischenschritt bei der Konvertierung: Referenzen über die serialisierten Steuerungen.
+#[derive(Debug, Clone, Copy)]
+pub enum AnschlussIds {}
+
+impl PlanIds for AnschlussIds {
+    type DreiwegeWeiche = v6::DreiwegeWeicheSerialisiert;
+    type GeradeWeiche = v6::GeradeWeicheSerialisiert;
+    type Geschwindigkeit = v6_geschwindigkeit::GeschwindigkeitSerialisiert;
+    type Kontakt = KontaktSerialisiert;
+    type KurvenWeiche = v6::KurvenWeicheSerialisiert;
+    type Streckenabschnitt = StreckenabschnittSerialisiert;
 }
 
 #[expect(
@@ -49,9 +110,10 @@ pub struct PlanEnum<Aktion> {
     pub endlosschleife: bool,
 }
 
-impl<L: Leiter, S> TryFrom<PlanSerialisiert<L, S>> for v6::PlanSerialisiert
+impl<L: Leiter, S> TryFrom<PlanSerialisiert<L, S>> for v6::PlanMit<AnschlussIds>
 where
-    AktionGeschwindigkeitSerialisiert<L, S>: Into<v6::AktionGeschwindigkeitSerialisiert>,
+    AktionGeschwindigkeitSerialisiert<L, S>:
+        Into<v6::AktionGeschwindigkeit<v6_geschwindigkeit::GeschwindigkeitSerialisiert>>,
 {
     type Error = FehlendeWeichensteuerung;
 
@@ -90,9 +152,10 @@ pub enum AktionEnum<Geschwindigkeit, Streckenabschnitt, Schalten, Warten> {
     Ausführen(PlanEnum<Self>),
 }
 
-impl<L: Leiter, S> TryFrom<AktionSerialisiert<L, S>> for v6::AktionSerialisiert
+impl<L: Leiter, S> TryFrom<AktionSerialisiert<L, S>> for v6::AktionMit<AnschlussIds>
 where
-    AktionGeschwindigkeitSerialisiert<L, S>: Into<v6::AktionGeschwindigkeitSerialisiert>,
+    AktionGeschwindigkeitSerialisiert<L, S>:
+        Into<v6::AktionGeschwindigkeit<v6_geschwindigkeit::GeschwindigkeitSerialisiert>>,
 {
     type Error = FehlendeWeichensteuerung;
 
@@ -189,7 +252,7 @@ impl FahrtrichtungOrVoid for Fahrtrichtung {
 }
 
 impl<L4, S4> From<AktionGeschwindigkeitSerialisiert<L4, S4>>
-    for v6::AktionGeschwindigkeitSerialisiert
+    for v6::AktionGeschwindigkeit<v6_geschwindigkeit::GeschwindigkeitSerialisiert>
 where
     L4: Leiter,
     <L4 as Leiter>::Fahrtrichtung: FahrtrichtungOrVoid,
@@ -198,18 +261,16 @@ where
     fn from(value: AktionGeschwindigkeitSerialisiert<L4, S4>) -> Self {
         match value {
             AktionGeschwindigkeitSerialisiert::Geschwindigkeit { geschwindigkeit, wert } => {
-                v6::AktionGeschwindigkeitSerialisiert::Geschwindigkeit {
+                v6::AktionGeschwindigkeit::Geschwindigkeit {
                     geschwindigkeit: geschwindigkeit.into(),
                     wert,
                 }
             },
             AktionGeschwindigkeitSerialisiert::Umdrehen { geschwindigkeit } => {
-                v6::AktionGeschwindigkeitSerialisiert::Umdrehen {
-                    geschwindigkeit: geschwindigkeit.into(),
-                }
+                v6::AktionGeschwindigkeit::Umdrehen { geschwindigkeit: geschwindigkeit.into() }
             },
             AktionGeschwindigkeitSerialisiert::Fahrtrichtung { geschwindigkeit, fahrtrichtung } => {
-                v6::AktionGeschwindigkeitSerialisiert::Fahrtrichtung {
+                v6::AktionGeschwindigkeit::Fahrtrichtung {
                     geschwindigkeit: geschwindigkeit.into(),
                     fahrtrichtung: fahrtrichtung.fahrtrichtung(),
                 }
@@ -271,7 +332,13 @@ pub type AnyAktionSchaltenSerialisiert = AnyAktionSchalten<
     DreiwegeWeicheSerialisiert,
 >;
 
-impl TryFrom<AnyAktionSchaltenSerialisiert> for v6::AnyAktionSchaltenSerialisiert {
+impl TryFrom<AnyAktionSchaltenSerialisiert>
+    for v6::AnyAktionSchalten<
+        v6::GeradeWeicheSerialisiert,
+        v6::KurvenWeicheSerialisiert,
+        v6::DreiwegeWeicheSerialisiert,
+    >
+{
     type Error = FehlendeWeichensteuerung;
 
     fn try_from(value: AnyAktionSchaltenSerialisiert) -> Result<Self, Self::Error> {
@@ -329,5 +396,134 @@ impl<K4: Into<K6>, K6> From<AktionWarten<K4>> for v6::AktionWarten<K6> {
             },
             AktionWarten::WartenFür { zeit } => v6::AktionWarten::WartenFür { zeit },
         }
+    }
+}
+
+/// Die bekannten Steuerungen, um alte Verweise (über die Anschlüsse) auf Ids/Namen abzubilden.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::daten) struct V4Übersetzer<'t> {
+    /// Alle Geschwindigkeiten mit ihrem Namen.
+    pub geschwindigkeiten:
+        &'t HashMap<v6_geschwindigkeit::Name, v6_geschwindigkeit::GeschwindigkeitSerialisiert>,
+    /// Alle Streckenabschnitte mit ihrem Namen.
+    pub streckenabschnitte: &'t StreckenabschnittMapSerialisiert,
+    /// Alle Gleise.
+    pub gleise: &'t GleiseDatenSerialisiert,
+}
+
+/// Finde die kleinste Id eines Gleises, dessen serialisierte Steuerung `passt`.
+fn finde_gleis<T: MitSteuerung>(
+    gleise: &HashMap<Repräsentation, GleisSerialisiert<T>>,
+    passt: impl Fn(&<T as MitSteuerung>::Serialisiert) -> bool,
+) -> Option<Repräsentation> {
+    gleise.iter().filter(|(_id, gleis)| passt(&gleis.steuerung)).map(|(id, _gleis)| *id).min()
+}
+
+/// Passt die serialisierte Weichen-Steuerung zum alten Verweis (ohne die aktuelle Richtung)?
+fn passende_weiche<R, A: PartialEq>(
+    steuerung: Option<&WeicheSerialisiert<R, A>>,
+    weiche: &WeicheSerialisiert<R, A>,
+) -> bool {
+    steuerung.is_some_and(|steuerung| {
+        steuerung.name == weiche.name && steuerung.anschlüsse == weiche.anschlüsse
+    })
+}
+
+impl V4Übersetzer<'_> {
+    /// Der Fehler für eine nicht gefundene Steuerung.
+    fn unbekannt(art: &'static str) -> UnbekannteReferenz {
+        UnbekannteReferenz { art, plan: None }
+    }
+}
+
+impl Übersetzen<AnschlussIds, v6::SerialisiertIds> for V4Übersetzer<'_> {
+    type Fehler = UnbekannteReferenz;
+
+    fn geschwindigkeit(
+        &mut self,
+        geschwindigkeit: v6_geschwindigkeit::GeschwindigkeitSerialisiert,
+    ) -> Result<v6_geschwindigkeit::Name, UnbekannteReferenz> {
+        self.geschwindigkeiten
+            .iter()
+            .filter(|(_name, bekannt)| **bekannt == geschwindigkeit)
+            .map(|(name, _bekannt)| name)
+            .min()
+            .cloned()
+            .ok_or_else(|| Self::unbekannt("Geschwindigkeit"))
+    }
+
+    fn streckenabschnitt(
+        &mut self,
+        streckenabschnitt: StreckenabschnittSerialisiert,
+    ) -> Result<v6_streckenabschnitt::Name, UnbekannteReferenz> {
+        self.streckenabschnitte
+            .iter()
+            .filter(|(_name, (bekannt, _geschwindigkeit))| {
+                bekannt.anschluss_ref() == streckenabschnitt.anschluss_ref()
+            })
+            .map(|(name, _bekannt)| name)
+            .min()
+            .cloned()
+            .ok_or_else(|| Self::unbekannt("Streckenabschnitt"))
+    }
+
+    fn gerade_weiche(
+        &mut self,
+        weiche: v6::GeradeWeicheSerialisiert,
+    ) -> Result<GeradeWeicheId<Repräsentation, Repräsentation, Repräsentation>, UnbekannteReferenz>
+    {
+        let GleiseDatenSerialisiert {
+            weichen,
+            s_kurven_weichen,
+            kreuzungen,
+            geraden: _,
+            kurven: _,
+            dreiwege_weichen: _,
+            kurven_weichen: _,
+        } = self.gleise;
+        finde_gleis(weichen, |steuerung| passende_weiche(steuerung.as_ref(), &weiche))
+            .map(GeradeWeicheId::Weiche)
+            .or_else(|| {
+                finde_gleis(s_kurven_weichen, |steuerung| {
+                    passende_weiche(steuerung.as_ref(), &weiche)
+                })
+                .map(GeradeWeicheId::SKurvenWeiche)
+            })
+            .or_else(|| {
+                finde_gleis(kreuzungen, |steuerung| passende_weiche(steuerung.as_ref(), &weiche))
+                    .map(GeradeWeicheId::Kreuzung)
+            })
+            .ok_or_else(|| Self::unbekannt("Weiche"))
+    }
+
+    fn kurven_weiche(
+        &mut self,
+        weiche: v6::KurvenWeicheSerialisiert,
+    ) -> Result<Repräsentation, UnbekannteReferenz> {
+        finde_gleis(&self.gleise.kurven_weichen, |steuerung| {
+            passende_weiche(steuerung.as_ref(), &weiche)
+        })
+        .ok_or_else(|| Self::unbekannt("KurvenWeiche"))
+    }
+
+    fn dreiwege_weiche(
+        &mut self,
+        weiche: v6::DreiwegeWeicheSerialisiert,
+    ) -> Result<Repräsentation, UnbekannteReferenz> {
+        finde_gleis(&self.gleise.dreiwege_weichen, |steuerung| {
+            passende_weiche(steuerung.as_ref(), &weiche)
+        })
+        .ok_or_else(|| Self::unbekannt("DreiwegeWeiche"))
+    }
+
+    fn kontakt(
+        &mut self,
+        kontakt: KontaktSerialisiert,
+    ) -> Result<KontaktId<Repräsentation, Repräsentation>, UnbekannteReferenz> {
+        let passt = |steuerung: &Option<KontaktSerialisiert>| steuerung.as_ref() == Some(&kontakt);
+        finde_gleis(&self.gleise.geraden, passt)
+            .map(KontaktId::Gerade)
+            .or_else(|| finde_gleis(&self.gleise.kurven, passt).map(KontaktId::Kurve))
+            .ok_or_else(|| Self::unbekannt("Kontakt"))
     }
 }

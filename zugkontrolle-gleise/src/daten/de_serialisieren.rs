@@ -1,6 +1,6 @@
 //! speichern und laden Methode für [`Gleise`].
 
-use std::{collections::HashMap, fs, hash::Hash, io, path::Path, sync::mpsc::Sender};
+use std::{collections::HashMap, fs, io, path::Path, sync::mpsc::Sender};
 
 use bincode_next::{
     self,
@@ -28,10 +28,11 @@ use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::{Aktualisieren, MitSteuerung, SomeAktualisierenSender},
         geschwindigkeit::{
-            LeiterVariante, Mittelleiter, MittelleiterSerialisiert, Zweileiter,
-            ZweileiterSerialisiert,
+            self, Geschwindigkeit, LeiterVariante, Mittelleiter, MittelleiterSerialisiert,
+            Zweileiter, ZweileiterSerialisiert,
         },
-        plan::{self, SteuerungMaps, UnbekannteAnschlüsse},
+        plan::{self, IdsSerialisieren, LaufzeitIds, SerialisiertIds, Übersetzen},
+        streckenabschnitt::{self, Streckenabschnitt},
     },
     weiche::{
         dreiwege::DreiwegeWeiche, gerade::Weiche, kurve::KurvenWeiche, s_kurve::SKurvenWeiche,
@@ -47,7 +48,7 @@ use crate::{
         GleisMap, GleiseDaten, RStern, RSternEintrag, Zustand,
         v2::{self, geschwindigkeit::BekannterZugtyp},
         v3,
-        v4::{self, GleisSerialisiert, GleiseDatenSerialisiert, plan::FehlendeWeichensteuerung},
+        v4::{self, GleisSerialisiert, GleiseDatenSerialisiert, plan::PlanKonvertierenFehler},
         v6::{ZugtypSerialisiert, ZustandSerialisiert},
     },
 };
@@ -99,19 +100,36 @@ pub enum LadenFehler {
         /// Fehler beim Deserialisieren nach Version-4 (oder früher) Speicherformat (Zweileiter).
         zweileiter: V4DeserialisierenFehler,
     },
-    /// Eine Weichen-Aktion in einem älteren Plan hat keine Steuerung.
-    FehlendeWeichensteuerung(FehlendeWeichensteuerung),
-    /// Unbekannte Anschlüsse sollen in einem [`Plan`](plan::Plan) verwendet werden.
-    UnbekannteAnschlüsse {
+    /// Fehler beim Konvertieren eines Plans aus einem älteren Speicherformat.
+    PlanKonvertieren(PlanKonvertierenFehler),
+    /// Ein [`Plan`](plan::Plan) referenziert eine unbekannte Steuerung.
+    /// Der Plan wird nicht geladen.
+    UnbekannteReferenz {
         /// Der Name des Plans.
         plan: plan::Name,
-        /// Die unbekannten Anschlüsse.
-        anschlüsse: UnbekannteAnschlüsse,
+        /// Die unbekannte Referenz.
+        referenz: UnbekannteReferenz,
     },
     /// Ein Gleis mit unbekannter [`DefinitionId`].
     UnbekannteDefinition {
         /// Die Id ohne zugehörigen Eintrag im [`Zugtyp`].
         id: AnyDefinitionId,
+    },
+}
+
+/// Eine unbekannte Steuerung wird referenziert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnbekannteReferenz {
+    /// Eine unbekannte [`Geschwindigkeit`].
+    Geschwindigkeit(geschwindigkeit::Name),
+    /// Ein unbekannter [`Streckenabschnitt`].
+    Streckenabschnitt(streckenabschnitt::Name),
+    /// Ein unbekanntes Gleis.
+    Gleis {
+        /// Die Art des Gleises.
+        art: &'static str,
+        /// Die gespeicherte Id des Gleises.
+        id: zugkontrolle_id::Repräsentation,
     },
 }
 
@@ -181,7 +199,6 @@ fn reserviere_anschlüsse<T, S, Ss>(
     spurweite: Spurweite,
     definitionen: &DefinitionMap<T>,
     anschlüsse: Anschlüsse,
-    bekannte_steuerungen: &mut HashMap<Ss, S>,
     laden_fehler: &mut Vec<LadenFehler>,
     bekannte_ids: &mut HashMap<zugkontrolle_id::Repräsentation, GleisId<T>>,
     bekannte_definition_ids: &HashMap<zugkontrolle_id::Repräsentation, DefinitionId<T>>,
@@ -189,8 +206,8 @@ fn reserviere_anschlüsse<T, S, Ss>(
 ) -> (GleisMap<T>, Vec<RSternEintrag>, Anschlüsse)
 where
     T: 'static + MitSteuerung<Steuerung = Option<S>, Serialisiert = Option<Ss>>,
-    S: Clone + Serialisiere<Ss>,
-    Ss: Eq + Hash + Reserviere<S, RefArg = (), MutRefArg = ()>,
+    S: Serialisiere<Ss>,
+    Ss: Reserviere<S, RefArg = (), MutRefArg = ()>,
     <Ss as Reserviere<S>>::MoveArg: Clone,
     <T as MitSteuerung>::SelfUnit: Zeichnen<()>,
     AnyDefinitionId: From<DefinitionId<T>>,
@@ -232,10 +249,6 @@ where
                     .push(LadenFehler::UnbekannteDefinition { id: gleis.definition.into() });
                 return (gleise, rstern_elemente, anschlüsse);
             };
-            // Bekannte Steuerung sichern
-            if let Some(steuerung) = &gleis.steuerung {
-                let _ = bekannte_steuerungen.insert(steuerung.serialisiere(), steuerung.clone());
-            }
             // Bekannte Id sichern
             let _ = bekannte_ids.insert(gespeicherte_id, id.clone());
             // Rstern-Elemente (rectangle, id, position) sichern
@@ -319,7 +332,6 @@ impl IdMaps {
 }
 
 impl GleiseDatenSerialisiert {
-    #[expect(clippy::too_many_arguments, reason = "Interne Methode.")]
     /// Reserviere alle benötigten Anschlüsse.
     #[must_use]
     fn reserviere<Nachricht>(
@@ -328,7 +340,6 @@ impl GleiseDatenSerialisiert {
         lager: &mut Lager,
         anschlüsse: Anschlüsse,
         bekannte_ids: &mut IdMaps,
-        bekannte_steuerungen: &mut SteuerungMaps,
         laden_fehler: &mut Vec<LadenFehler>,
         sender: &Sender<Nachricht>,
     ) -> (GleiseDaten, Anschlüsse)
@@ -350,14 +361,13 @@ impl GleiseDatenSerialisiert {
 
         /// Reserviere die Anschlüsse der jeweiligen für alle `$gleise` mit dem `$steuerung`-Ident.
         macro_rules! reserviere_anschlüsse {
-            ($anschlüsse: ident => $($gleise: ident - $steuerungen: ident),* $(,)?) => {$(
+            ($anschlüsse: ident => $($gleise: ident),* $(,)?) => {$(
                 let ($gleise, neue_rstern_elemente, $anschlüsse) = reserviere_anschlüsse(
                     lager,
                     $gleise,
                     zugtyp.spurweite,
                     &zugtyp.$gleise,
                     $anschlüsse,
-                    &mut bekannte_steuerungen.$steuerungen,
                     laden_fehler,
                     &mut bekannte_ids.$gleise,
                     &bekannte_ids.definitionen.$gleise,
@@ -369,13 +379,13 @@ impl GleiseDatenSerialisiert {
 
         reserviere_anschlüsse!(
             anschlüsse =>
-            geraden - kontakte,
-            kurven - kontakte,
-            weichen - gerade_weichen,
-            dreiwege_weichen - dreiwege_weichen,
-            kurven_weichen - kurven_weichen,
-            s_kurven_weichen - gerade_weichen,
-            kreuzungen - gerade_weichen,
+            geraden,
+            kurven,
+            weichen,
+            dreiwege_weichen,
+            kurven_weichen,
+            s_kurven_weichen,
+            kreuzungen,
         );
 
         let daten = GleiseDaten {
@@ -578,8 +588,11 @@ impl Zustand {
         serialisiere_maps!(
             (geschwindigkeit): geschwindigkeiten - clone,
             (streckenabschnitt, geschwindigkeit): streckenabschnitte - clone,
-            (plan): pläne - clone,
         );
+        let pläne = pläne
+            .iter()
+            .map(|(name, plan)| (name.clone(), IdsSerialisieren::plan(plan.clone())))
+            .collect();
         ZustandSerialisiert {
             zugtyp: ZugtypSerialisiert::from(zugtyp),
             geschwindigkeiten,
@@ -635,6 +648,87 @@ impl Zustand {
     }
 }
 
+/// Ersetze die gespeicherten Verweise eines Plans durch die Ids der geladenen Steuerungen.
+struct IdÜbersetzer<'t> {
+    /// Die geladenen [`GleisIds`](GleisId).
+    ids: &'t IdMaps,
+    /// Die geladenen Geschwindigkeiten.
+    geschwindigkeiten: &'t HashMap<geschwindigkeit::Name, Geschwindigkeit>,
+    /// Die geladenen Streckenabschnitte.
+    streckenabschnitte:
+        &'t HashMap<streckenabschnitt::Name, (Streckenabschnitt, Option<geschwindigkeit::Name>)>,
+}
+
+/// Erhalte die [`GleisId`] zur gespeicherten Id, oder einen [`UnbekannteReferenz`]-Fehler.
+fn finde_id<T: 'static>(
+    ids: &HashMap<zugkontrolle_id::Repräsentation, GleisId<T>>,
+    art: &'static str,
+    id: zugkontrolle_id::Repräsentation,
+) -> Result<GleisId<T>, UnbekannteReferenz> {
+    ids.get(&id).cloned().ok_or(UnbekannteReferenz::Gleis { art, id })
+}
+
+impl Übersetzen<SerialisiertIds, LaufzeitIds> for IdÜbersetzer<'_> {
+    type Fehler = UnbekannteReferenz;
+
+    fn geschwindigkeit(
+        &mut self,
+        geschwindigkeit: geschwindigkeit::Name,
+    ) -> Result<geschwindigkeit::Name, UnbekannteReferenz> {
+        if self.geschwindigkeiten.contains_key(&geschwindigkeit) {
+            Ok(geschwindigkeit)
+        } else {
+            Err(UnbekannteReferenz::Geschwindigkeit(geschwindigkeit))
+        }
+    }
+
+    fn streckenabschnitt(
+        &mut self,
+        streckenabschnitt: streckenabschnitt::Name,
+    ) -> Result<streckenabschnitt::Name, UnbekannteReferenz> {
+        if self.streckenabschnitte.contains_key(&streckenabschnitt) {
+            Ok(streckenabschnitt)
+        } else {
+            Err(UnbekannteReferenz::Streckenabschnitt(streckenabschnitt))
+        }
+    }
+
+    fn gerade_weiche(
+        &mut self,
+        weiche: <SerialisiertIds as plan::PlanIds>::GeradeWeiche,
+    ) -> Result<<LaufzeitIds as plan::PlanIds>::GeradeWeiche, UnbekannteReferenz> {
+        weiche.try_map(
+            |id| finde_id(&self.ids.weichen, "Weiche", id),
+            |id| finde_id(&self.ids.s_kurven_weichen, "SKurvenWeiche", id),
+            |id| finde_id(&self.ids.kreuzungen, "Kreuzung", id),
+        )
+    }
+
+    fn kurven_weiche(
+        &mut self,
+        weiche: zugkontrolle_id::Repräsentation,
+    ) -> Result<GleisId<KurvenWeiche>, UnbekannteReferenz> {
+        finde_id(&self.ids.kurven_weichen, "KurvenWeiche", weiche)
+    }
+
+    fn dreiwege_weiche(
+        &mut self,
+        weiche: zugkontrolle_id::Repräsentation,
+    ) -> Result<GleisId<DreiwegeWeiche>, UnbekannteReferenz> {
+        finde_id(&self.ids.dreiwege_weichen, "DreiwegeWeiche", weiche)
+    }
+
+    fn kontakt(
+        &mut self,
+        kontakt: <SerialisiertIds as plan::PlanIds>::Kontakt,
+    ) -> Result<<LaufzeitIds as plan::PlanIds>::Kontakt, UnbekannteReferenz> {
+        kontakt.try_map(
+            |id| finde_id(&self.ids.geraden, "Gerade", id),
+            |id| finde_id(&self.ids.kurven, "Kurve", id),
+        )
+    }
+}
+
 impl ZustandSerialisiert {
     /// Reserviere alle benötigten Anschlüsse.
     fn reserviere<Nachricht: 'static + From<Aktualisieren> + Send>(
@@ -649,13 +743,12 @@ impl ZustandSerialisiert {
         let (zugtyp, bekannte_definition_ids) = zugtyp.reserviere()?;
 
         let mut bekannte_ids = IdMaps { definitionen: bekannte_definition_ids, ..IdMaps::neu() };
-        let mut bekannte_steuerungen = SteuerungMaps::neu();
 
         let mut laden_fehler: Vec<LadenFehler> = Vec::new();
 
         /// Reserviere die benötigten Anschlüsse für die übergebenen [`HashMaps`](HashMap).
         macro_rules! reserviere_maps {
-            ($anschlüsse: ident => $($elemente: ident $(, $extra_info: ident - $hash_eq_steuerung: ident)?);* $(;)? ) => {$(
+            ($anschlüsse: ident => $($elemente: ident $(, $extra_info: ident)?);* $(;)? ) => {$(
                 #[expect(clippy::allow_attributes, reason = "unused_parens")]
                 #[allow(unused_parens, reason = "Aufruf mit einem einzelnen Argument.")]
                 let ($elemente, $anschlüsse) = $elemente.into_iter().fold(
@@ -674,11 +767,6 @@ impl ZustandSerialisiert {
                             },
                         };
                         if let Some(anschluss) = anschluss {
-                            // Speichere bekannte Steuerungen
-                            let _ = bekannte_steuerungen.$elemente.insert(
-                                anschluss.serialisiere() $(.$hash_eq_steuerung())?,
-                                anschluss.clone()
-                            );
                             // Name ist eindeutig, da die serialisierte Struktur ebenfalls eine HashMap war.
                             let _ = elemente.insert(name, (anschluss $(, $extra_info.clone())?));
                         }
@@ -694,25 +782,26 @@ impl ZustandSerialisiert {
         reserviere_maps!(
             anschlüsse =>
             geschwindigkeiten;
-            streckenabschnitte, geschwindigkeit - anschluss;
+            streckenabschnitte, geschwindigkeit;
         );
         let (gleise, _anschlüsse) = gleise.reserviere(
             &zugtyp,
             lager,
             anschlüsse,
             &mut bekannte_ids,
-            &mut bekannte_steuerungen,
             &mut laden_fehler,
             sender,
         );
+        let mut übersetzer = IdÜbersetzer {
+            ids: &bekannte_ids,
+            geschwindigkeiten: &geschwindigkeiten,
+            streckenabschnitte: &streckenabschnitte,
+        };
         let pläne = pläne.into_iter().fold(HashMap::new(), |mut acc_pläne, (name, plan)| {
-            let plan = match plan.deserialisiere(&bekannte_steuerungen, sender) {
+            let plan = match übersetzer.übersetze_plan(plan) {
                 Ok(plan) => plan,
-                Err(fehler) => {
-                    laden_fehler.push(LadenFehler::UnbekannteAnschlüsse {
-                        plan: name,
-                        anschlüsse: fehler,
-                    });
+                Err(referenz) => {
+                    laden_fehler.push(LadenFehler::UnbekannteReferenz { plan: name, referenz });
                     return acc_pläne;
                 },
             };
@@ -776,14 +865,14 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
                     &mut id_fehler,
                 ) {
                     Ok(mittelleiter) => ZustandSerialisiert::try_from(mittelleiter)
-                        .map_err(LadenFehler::FehlendeWeichensteuerung),
+                        .map_err(LadenFehler::PlanKonvertieren),
                     Err(mittelleiter) => {
                         match deserialisiere_v4::<Zweileiter, ZweileiterSerialisiert>(
                             slice,
                             &mut id_fehler,
                         ) {
                             Ok(zweileiter) => ZustandSerialisiert::try_from(zweileiter)
-                                .map_err(LadenFehler::FehlendeWeichensteuerung),
+                                .map_err(LadenFehler::PlanKonvertieren),
                             Err(zweileiter) => Err(LadenFehler::BincodeDeserialisieren {
                                 aktuell,
                                 mittelleiter,
@@ -865,5 +954,291 @@ where
                 Err(v2) => Err(V4DeserialisierenFehler::BincodeDeserialisieren { v4, v3, v2 }),
             },
         },
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use std::{
+        collections::HashMap,
+        sync::{
+            Mutex, MutexGuard, PoisonError,
+            mpsc::{Sender, channel},
+        },
+        time::Duration,
+    };
+
+    use nonempty::NonEmpty;
+    use zugkontrolle_anschluss::{
+        InputSerialisiert, Lager, OutputSerialisiert,
+        de_serialisieren::Anschlüsse,
+        polarität::{Fließend, Polarität},
+        trigger::Trigger,
+    };
+    use zugkontrolle_argumente::I2cSettings;
+    use zugkontrolle_gleis::{
+        gerade::GeradeUnit,
+        id::AnyId,
+        steuerung::{
+            aktualisieren::Aktualisieren,
+            geschwindigkeit::{self, GeschwindigkeitSerialisiert, MittelleiterSerialisiert},
+            kontakt::{self, KontaktSerialisiert},
+            plan::{
+                self, AktionEnum, AktionGeschwindigkeit, AktionStreckenabschnitt, AktionWarten,
+                KontaktId, PlanEnum, PlanSerialisiert,
+            },
+            streckenabschnitt::{self, StreckenabschnittSerialisiert},
+        },
+    };
+    use zugkontrolle_typen::{
+        canvas::Position,
+        farbe::Farbe,
+        mm::{Länge, Spurweite},
+        skalar::Skalar,
+        vektor::Vektor,
+        winkel::Winkel,
+    };
+    use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
+
+    use super::{LadenFehler, UnbekannteReferenz};
+    use crate::daten::{
+        VerknüpfenFehler, Zustand,
+        v4::{GleisSerialisiert, GleiseDatenSerialisiert},
+        v6::{ZugtypSerialisiert, ZustandSerialisiert},
+    };
+
+    /// Eine Nachricht, die nur das Aktualisieren des Zustands signalisiert.
+    #[derive(Debug)]
+    struct TestNachricht;
+
+    impl From<Aktualisieren> for TestNachricht {
+        fn from(_aktualisieren: Aktualisieren) -> Self {
+            TestNachricht
+        }
+    }
+
+    /// Der Name der Geschwindigkeit im Test-Zustand.
+    fn geschwindigkeit_name() -> geschwindigkeit::Name {
+        geschwindigkeit::Name("Geschwindigkeit".into())
+    }
+
+    /// Der Name des Streckenabschnittes im Test-Zustand.
+    fn streckenabschnitt_name() -> streckenabschnitt::Name {
+        streckenabschnitt::Name("Strecke".into())
+    }
+
+    /// Der Name des Plans im Test-Zustand.
+    fn plan_name() -> plan::Name {
+        plan::Name("Plan".into())
+    }
+
+    /// Die gespeicherte Id der Gerade mit Kontakt im Test-Zustand.
+    const GERADE_ID: zugkontrolle_id::Repräsentation = 17;
+
+    /// Erzeuge einen [`ZustandSerialisiert`] mit Geschwindigkeit, Streckenabschnitt und einer
+    /// Gerade mit Kontakt, sowie einem Plan, der alle referenziert.
+    fn test_zustand(kontakt_id: zugkontrolle_id::Repräsentation) -> ZustandSerialisiert {
+        let zugtyp = ZugtypSerialisiert {
+            name: "Test".into(),
+            leiter: "Mittelleiter".into(),
+            spurweite: Spurweite::neu(16.5),
+            geraden: [(0, GeradeUnit::neu(Länge::neu(100.)))].into_iter().collect(),
+            kurven: HashMap::new(),
+            weichen: HashMap::new(),
+            dreiwege_weichen: HashMap::new(),
+            kurven_weichen: HashMap::new(),
+            s_kurven_weichen: HashMap::new(),
+            kreuzungen: HashMap::new(),
+            pwm_frequenz: NichtNegativ::neu_unchecked(50.),
+            verhältnis_fahrspannung_überspannung: NullBisEins::neu_unchecked(0.5),
+            stopp_zeit: Duration::from_millis(1),
+            umdrehen_zeit: Duration::from_millis(1),
+            schalten_zeit: Duration::from_millis(1),
+        };
+        let geschwindigkeit = GeschwindigkeitSerialisiert {
+            leiter: MittelleiterSerialisiert::KonstanteSpannung {
+                geschwindigkeit: NonEmpty::singleton(OutputSerialisiert::Pin {
+                    pin: 5,
+                    polarität: Polarität::default(),
+                }),
+                umdrehen: OutputSerialisiert::Pin { pin: 6, polarität: Polarität::default() },
+            }
+            .into(),
+        };
+        let streckenabschnitt = StreckenabschnittSerialisiert::neu_serialisiert(
+            Farbe { rot: 1., grün: 0., blau: 0. },
+            OutputSerialisiert::Pin { pin: 7, polarität: Polarität::default() },
+        );
+        let kontakt = KontaktSerialisiert::neu(
+            kontakt::Name("Kontakt".into()),
+            InputSerialisiert::Pin { pin: 8 },
+            Trigger::RisingEdge,
+        );
+        let mut gleise = GleiseDatenSerialisiert {
+            geraden: HashMap::new(),
+            kurven: HashMap::new(),
+            weichen: HashMap::new(),
+            dreiwege_weichen: HashMap::new(),
+            kurven_weichen: HashMap::new(),
+            s_kurven_weichen: HashMap::new(),
+            kreuzungen: HashMap::new(),
+        };
+        let _ = gleise.geraden.insert(
+            GERADE_ID,
+            GleisSerialisiert {
+                definition: 0,
+                steuerung: Some(kontakt),
+                position: Position {
+                    punkt: Vektor { x: Skalar(0.), y: Skalar(0.) },
+                    winkel: Winkel(0.),
+                },
+                streckenabschnitt: Some(streckenabschnitt_name()),
+            },
+        );
+        let plan: PlanSerialisiert = PlanEnum {
+            aktionen: vec![
+                AktionEnum::Geschwindigkeit(AktionGeschwindigkeit::Geschwindigkeit {
+                    geschwindigkeit: geschwindigkeit_name(),
+                    wert: 3,
+                }),
+                AktionEnum::Streckenabschnitt(AktionStreckenabschnitt::Strom {
+                    streckenabschnitt: streckenabschnitt_name(),
+                    fließend: Fließend::Fließend,
+                }),
+                AktionEnum::Warten(AktionWarten::WartenAuf {
+                    kontakt: KontaktId::Gerade(kontakt_id),
+                }),
+            ],
+            endlosschleife: false,
+        };
+        ZustandSerialisiert {
+            zugtyp,
+            geschwindigkeiten: [(geschwindigkeit_name(), geschwindigkeit)].into_iter().collect(),
+            streckenabschnitte: [(streckenabschnitt_name(), (streckenabschnitt, None))]
+                .into_iter()
+                .collect(),
+            gleise,
+            pläne: [(plan_name(), plan)].into_iter().collect(),
+        }
+    }
+
+    /// Alle Tests verwenden die selben Pins, sie dürfen nicht gleichzeitig laufen.
+    static PIN_SPERRE: Mutex<()> = Mutex::new(());
+
+    /// Sperre die verwendeten Pins für die Dauer des Tests.
+    fn sperre_pins() -> MutexGuard<'static, ()> {
+        PIN_SPERRE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Erzeuge ein [`Lager`] für Tests.
+    fn test_lager() -> Lager {
+        let i2c_settings =
+            I2cSettings { i2c0_1: false, i2c3: false, i2c4: false, i2c5: false, i2c6: false };
+        Lager::neu(i2c_settings).expect("Lager erstellen fehlgeschlagen!")
+    }
+
+    /// Lade einen [`ZustandSerialisiert`].
+    fn lade(
+        serialisiert: ZustandSerialisiert,
+        sender: &Sender<TestNachricht>,
+    ) -> (Zustand, Vec<LadenFehler>) {
+        serialisiert
+            .reserviere(&mut test_lager(), Anschlüsse::default(), sender)
+            .expect("Zugtyp gültig")
+    }
+
+    #[test]
+    fn plan_roundtrip_ids() {
+        let _sperre = sperre_pins();
+        let (sender, _empfänger) = channel();
+        let (zustand, fehler) = lade(test_zustand(GERADE_ID), &sender);
+        assert!(fehler.is_empty(), "{fehler:?}");
+
+        let gespeichert = zustand.serialisiere();
+        let gleis_ids: Vec<_> = gespeichert.gleise.geraden.keys().copied().collect();
+        assert_eq!(gleis_ids.len(), 1, "Genau eine Gerade erwartet: {gleis_ids:?}");
+        let gleis_id = gleis_ids.first().expect("Genau eine Gerade");
+        let plan = gespeichert.pläne.get(&plan_name()).expect("Plan gespeichert");
+        assert!(matches!(
+            plan.aktionen.as_slice(),
+            [
+                AktionEnum::Geschwindigkeit(AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit, wert: 3 }),
+                AktionEnum::Streckenabschnitt(AktionStreckenabschnitt::Strom { streckenabschnitt, fließend: _ }),
+                AktionEnum::Warten(AktionWarten::WartenAuf { kontakt: KontaktId::Gerade(kontakt) }),
+            ] if *geschwindigkeit == geschwindigkeit_name()
+                && *streckenabschnitt == streckenabschnitt_name()
+                && kontakt == gleis_id
+        ));
+
+        // Erneutes Laden der gespeicherten Daten liefert wieder einen gültigen Plan.
+        drop(zustand);
+        let (_neuer_zustand, neue_fehler) = lade(gespeichert, &sender);
+        assert!(neue_fehler.is_empty(), "{neue_fehler:?}");
+    }
+
+    #[test]
+    fn plan_unbekannte_id_ladefehler() {
+        let _sperre = sperre_pins();
+        let (sender, _empfänger) = channel();
+        let (zustand, fehler) = lade(test_zustand(GERADE_ID + 1), &sender);
+        assert!(
+            matches!(
+                fehler.as_slice(),
+                [LadenFehler::UnbekannteReferenz {
+                    plan,
+                    referenz: UnbekannteReferenz::Gleis { art: "Gerade", id },
+                }] if *plan == plan_name() && *id == GERADE_ID + 1
+            ),
+            "{fehler:?}"
+        );
+        assert!(zustand.pläne.is_empty(), "Plan mit unbekannter Referenz wird übersprungen.");
+    }
+
+    #[test]
+    fn verknüpfe_findet_handles() {
+        let _sperre = sperre_pins();
+        let (sender, _empfänger) = channel();
+        let (mut zustand, fehler) = lade(test_zustand(GERADE_ID), &sender);
+        assert!(fehler.is_empty(), "{fehler:?}");
+
+        let plan = zustand.verknüpfe_plan(&plan_name(), &sender).expect("Plan verknüpfbar");
+        assert_eq!(plan.aktionen.len(), 3);
+        assert!(matches!(
+            zustand.verknüpfe_plan(&plan::Name("Unbekannt".into()), &sender),
+            Err(VerknüpfenFehler::PlanNichtGefunden(_))
+        ));
+
+        // Gleis entfernt.
+        let plan_id = zustand.pläne.get(&plan_name()).expect("Plan bekannt").clone();
+        let gleis = match plan_id.aktionen.last() {
+            Some(AktionEnum::Warten(AktionWarten::WartenAuf {
+                kontakt: KontaktId::Gerade(gleis),
+            })) => Some(gleis.clone()),
+            _ => None,
+        }
+        .expect("Warten-Aktion auf Kontakt einer Gerade erwartet");
+        let _gleis = zustand.entfernen(AnyId::from(gleis)).expect("Gleis entfernen");
+        assert!(matches!(
+            zustand.verknüpfe(&plan_id, &sender),
+            Err(VerknüpfenFehler::GleisNichtGefunden(_))
+        ));
+
+        // Streckenabschnitt entfernt.
+        let _streckenabschnitt = zustand
+            .streckenabschnitt_entfernen(&streckenabschnitt_name())
+            .expect("Streckenabschnitt entfernen");
+        assert!(matches!(
+            zustand.verknüpfe(&plan_id, &sender),
+            Err(VerknüpfenFehler::StreckenabschnittNichtGefunden(_))
+        ));
+
+        // Geschwindigkeit entfernt.
+        let _geschwindigkeit = zustand
+            .geschwindigkeit_entfernen(&geschwindigkeit_name())
+            .expect("Geschwindigkeit entfernen");
+        assert!(matches!(
+            zustand.verknüpfe(&plan_id, &sender),
+            Err(VerknüpfenFehler::GeschwindigkeitNichtGefunden(_))
+        ));
     }
 }

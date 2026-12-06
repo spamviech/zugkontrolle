@@ -4,6 +4,7 @@ use std::{
     any::{TypeId, type_name},
     collections::hash_map::HashMap,
     fmt::{self, Debug, Display, Formatter},
+    sync::mpsc::Sender,
 };
 
 use iced::{
@@ -35,9 +36,12 @@ use zugkontrolle_gleis::{
     kreuzung::Kreuzung,
     kurve::Kurve,
     steuerung::{
-        aktualisieren::{MitSteuerung, SomeAktualisierenSender},
+        aktualisieren::{Aktualisieren, MitSteuerung, SomeAktualisierenSender, Steuerung},
         geschwindigkeit::{self, Geschwindigkeit},
-        plan::{self, Plan},
+        kontakt::Kontakt,
+        plan::{
+            self, GeradeWeicheId, HandleIds, KontaktId, LaufzeitIds, Plan, PlanMitIds, Übersetzen,
+        },
         streckenabschnitt::{self, Streckenabschnitt},
     },
     weiche::{
@@ -170,7 +174,7 @@ pub(crate) type StreckenabschnittMap =
 type GeschwindigkeitMap = HashMap<geschwindigkeit::Name, Geschwindigkeit>;
 
 /// Alle [Gleise](Gleis), [Geschwindigkeiten](Geschwindigkeit),
-/// [`Streckenabschnitte`](Streckenabschnitt), [Pläne](Plan),
+/// [`Streckenabschnitte`](Streckenabschnitt), [Pläne](PlanMitIds),
 /// sowie der verwendete [`Zugtyp`].
 #[derive(Debug)]
 pub(crate) struct Zustand {
@@ -183,7 +187,130 @@ pub(crate) struct Zustand {
     /// Aktuell bekannte Gleise.
     gleise: GleiseDaten,
     /// Aktuell bekannte Pläne.
-    pläne: HashMap<plan::Name, Plan>,
+    ///
+    /// Pläne referenzieren Steuerungen nur über Ids/Namen,
+    /// siehe [`Zustand::verknüpfe`] um einen ausführbaren [`Plan`] zu erhalten.
+    pläne: HashMap<plan::Name, PlanMitIds>,
+}
+
+/// Fehler beim Verknüpfen der Ids eines [`PlanMitIds`] in die zugehörigen Steuerungen.
+#[derive(Debug, Clone)]
+pub enum VerknüpfenFehler {
+    /// Es gibt keinen Plan mit dem Namen.
+    PlanNichtGefunden(plan::Name),
+    /// Die [`Geschwindigkeit`] wurde nicht gefunden.
+    GeschwindigkeitNichtGefunden(geschwindigkeit::Name),
+    /// Der [`Streckenabschnitt`] wurde nicht gefunden.
+    StreckenabschnittNichtGefunden(streckenabschnitt::Name),
+    /// Das Gleis wurde nicht gefunden.
+    GleisNichtGefunden(AnyId),
+    /// Das Gleis hat keine Steuerung.
+    KeineSteuerung(AnyId),
+}
+
+/// Ersetze die Ids eines Plans durch die Steuerungen des [`Zustands`](Zustand).
+struct HandleVerknüpfer<'t, Nachricht> {
+    /// Der [`Zustand`], in dem die Steuerungen gesucht werden.
+    zustand: &'t Zustand,
+    /// Der [`Sender`] für [`Aktualisieren`]-Nachrichten bei Änderungen einer Steuerung.
+    sender: &'t Sender<Nachricht>,
+}
+
+impl<Nachricht: 'static + From<Aktualisieren> + Send> HandleVerknüpfer<'_, Nachricht> {
+    /// Erzeuge eine [`Steuerung`], die bei Änderung eine [`Aktualisieren`]-Nachricht schickt.
+    fn steuerung<T>(&self, steuerung: T) -> Steuerung<T> {
+        Steuerung::neu(steuerung, (self.sender.clone(), Nachricht::from))
+    }
+
+    /// Erhalte die Steuerung eines Gleises.
+    fn gleis_steuerung<T, S>(
+        &self,
+        gleise: &GleisMap<T>,
+        id: &GleisId<T>,
+    ) -> Result<Steuerung<S>, VerknüpfenFehler>
+    where
+        T: MitSteuerung<Steuerung = Option<S>>,
+        <T as MitSteuerung>::SelfUnit: 'static,
+        S: Clone,
+        AnyId: From<GleisId<T>>,
+    {
+        let (gleis, _rectangle) = gleise
+            .get(id)
+            .ok_or_else(|| VerknüpfenFehler::GleisNichtGefunden(id.clone().into()))?;
+        let steuerung = gleis
+            .steuerung
+            .clone()
+            .ok_or_else(|| VerknüpfenFehler::KeineSteuerung(id.clone().into()))?;
+        Ok(self.steuerung(steuerung))
+    }
+}
+
+impl<Nachricht: 'static + From<Aktualisieren> + Send> Übersetzen<LaufzeitIds, HandleIds>
+    for HandleVerknüpfer<'_, Nachricht>
+{
+    type Fehler = VerknüpfenFehler;
+
+    fn geschwindigkeit(
+        &mut self,
+        geschwindigkeit: geschwindigkeit::Name,
+    ) -> Result<Geschwindigkeit, VerknüpfenFehler> {
+        self.zustand
+            .geschwindigkeiten
+            .get(&geschwindigkeit)
+            .cloned()
+            .ok_or(VerknüpfenFehler::GeschwindigkeitNichtGefunden(geschwindigkeit))
+    }
+
+    fn streckenabschnitt(
+        &mut self,
+        streckenabschnitt: streckenabschnitt::Name,
+    ) -> Result<Steuerung<Streckenabschnitt>, VerknüpfenFehler> {
+        let (gefunden, _geschwindigkeit) = self
+            .zustand
+            .streckenabschnitte
+            .get(&streckenabschnitt)
+            .ok_or(VerknüpfenFehler::StreckenabschnittNichtGefunden(streckenabschnitt))?;
+        Ok(self.steuerung(gefunden.clone()))
+    }
+
+    fn gerade_weiche(
+        &mut self,
+        weiche: <LaufzeitIds as plan::PlanIds>::GeradeWeiche,
+    ) -> Result<Steuerung<plan::GeradeWeiche>, VerknüpfenFehler> {
+        let gleise = &self.zustand.gleise;
+        match weiche {
+            GeradeWeicheId::Weiche(id) => self.gleis_steuerung(&gleise.weichen, &id),
+            GeradeWeicheId::SKurvenWeiche(id) => {
+                self.gleis_steuerung(&gleise.s_kurven_weichen, &id)
+            },
+            GeradeWeicheId::Kreuzung(id) => self.gleis_steuerung(&gleise.kreuzungen, &id),
+        }
+    }
+
+    fn kurven_weiche(
+        &mut self,
+        weiche: GleisId<KurvenWeiche>,
+    ) -> Result<Steuerung<plan::KurvenWeiche>, VerknüpfenFehler> {
+        self.gleis_steuerung(&self.zustand.gleise.kurven_weichen, &weiche)
+    }
+
+    fn dreiwege_weiche(
+        &mut self,
+        weiche: GleisId<DreiwegeWeiche>,
+    ) -> Result<Steuerung<plan::DreiwegeWeiche>, VerknüpfenFehler> {
+        self.gleis_steuerung(&self.zustand.gleise.dreiwege_weichen, &weiche)
+    }
+
+    fn kontakt(
+        &mut self,
+        kontakt: <LaufzeitIds as plan::PlanIds>::Kontakt,
+    ) -> Result<Steuerung<Kontakt>, VerknüpfenFehler> {
+        let gleise = &self.zustand.gleise;
+        match kontakt {
+            KontaktId::Gerade(id) => self.gleis_steuerung(&gleise.geraden, &id),
+            KontaktId::Kurve(id) => self.gleis_steuerung(&gleise.kurven, &id),
+        }
+    }
 }
 
 /// Die gesuchte [`Geschwindigkeit`] wurde entfernt.
@@ -204,6 +331,39 @@ impl Zustand {
             gleise: GleiseDaten::neu(),
             pläne: HashMap::new(),
         }
+    }
+
+    /// verknüpfe die Ids eines Plans in die zugehörigen Steuerungen auf.
+    ///
+    /// Der erhaltene [`Plan`] ist ausführbar.
+    ///
+    /// ## Errors
+    ///
+    /// Eine referenzierte Geschwindigkeit, ein Streckenabschnitt oder ein Gleis (oder dessen
+    /// Steuerung) existiert nicht (mehr).
+    pub(crate) fn verknüpfe<Nachricht: 'static + From<Aktualisieren> + Send>(
+        &self,
+        plan: &PlanMitIds,
+        sender: &Sender<Nachricht>,
+    ) -> Result<Plan, VerknüpfenFehler> {
+        HandleVerknüpfer { zustand: self, sender }.übersetze_plan(plan.clone())
+    }
+
+    /// verknüpfe die Ids des Plans mit dem Namen `name` in die zugehörigen Steuerungen auf.
+    ///
+    /// ## Errors
+    ///
+    /// Es gibt keinen Plan mit dem Namen, oder siehe [`Zustand::verknüpfe`].
+    pub(crate) fn verknüpfe_plan<Nachricht: 'static + From<Aktualisieren> + Send>(
+        &self,
+        name: &plan::Name,
+        sender: &Sender<Nachricht>,
+    ) -> Result<Plan, VerknüpfenFehler> {
+        let plan = self
+            .pläne
+            .get(name)
+            .ok_or_else(|| VerknüpfenFehler::PlanNichtGefunden(name.clone()))?;
+        self.verknüpfe(plan, sender)
     }
 
     /// Erhalte den verwendeten [Zugtyp].
