@@ -3,6 +3,17 @@
     "Rust": {},
   },
   "lsp": {
+    "cspell": {
+      "initialization_options": {
+        "language": "de,en",
+        "defaultSettings": {
+          "language": "de,en"
+        }
+      },
+      "settings": {
+        "language": "de,en"
+      }
+    },
     "rust-analyzer": {
       "initialization_options": {
         "imports": {
