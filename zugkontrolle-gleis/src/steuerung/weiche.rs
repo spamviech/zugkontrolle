@@ -1,7 +1,7 @@
 //! Schaltbare Gleise.
 
 use serde::{Deserialize, Serialize};
-use std::{fmt::Debug, hash::Hash, mem, time::Duration};
+use std::{fmt::Debug, hash::Hash, mem};
 use zugkontrolle_anschluss::{
     Fehler, Lager, OutputAnschluss,
     de_serialisieren::{self, Anschlüsse, Reserviere, Serialisiere},
@@ -78,26 +78,6 @@ impl<R: MitRichtung<R>> Steuerung<R> for R {
 }
 
 impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
-    /// Schalte eine `Weiche` auf die übergebene `Richtung`.
-    ///
-    /// ## Errors
-    ///
-    /// Ansteuerung eines [`Anschlusses`](crate::anschluss::Anschluss) schlug fehl.
-    pub fn schalten<Richtung>(
-        &mut self,
-        richtung: Richtung,
-        schalten_zeit: Duration,
-    ) -> Result<(), Fehler>
-    where
-        T: Steuerung<Richtung>,
-        Richtung: Clone,
-        Anschlüsse: Nachschlagen<Richtung, OutputAnschluss>,
-    {
-        let zurücksetzen = self.schalten_start(richtung.clone())?;
-        std::thread::sleep(schalten_zeit);
-        self.schalten_ende(&richtung, zurücksetzen)
-    }
-
     /// Setze die neue Richtung und aktiviere den zugehörigen Anschluss.
     pub fn schalten_start<Richtung>(
         &mut self,

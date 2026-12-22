@@ -1,18 +1,10 @@
 //! Kontakt, der über einen Anschluss ausgelesen werden kann.
 
-use std::{
-    fmt::Debug,
-    sync::{
-        Arc,
-        mpsc::{Receiver, RecvError, SendError, Sender, channel},
-    },
-};
-
 use either::Either;
 use log::error;
 use nonempty::NonEmpty;
-use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use smol::channel;
 use zugkontrolle_anschluss::{
     Fehler, InputAnschluss, InputSerialisiert, Lager,
     de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
@@ -20,39 +12,24 @@ use zugkontrolle_anschluss::{
     trigger::Trigger,
 };
 use zugkontrolle_typen::MitName;
-use zugkontrolle_util::erstelle_sender_trait_existential;
 
-use crate::steuerung::aktualisieren::{Aktualisieren, SomeAktualisierenSender, Steuerung};
+use crate::modell::KontaktBefehl;
 
 /// Name eines [`Kontaktes`](Kontakt).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Name(pub String);
 
-erstelle_sender_trait_existential! {
-    LevelSender,
-    "Hilfs-Trait um existential types zu ermöglichen (Verstecke T).",
-    SomeLevelSender,
-    "Ein beliebiger [LevelSender].",
-    Level,
-}
-
-/// Hilfs-Trait um Trait-Objekte für beide Traits zu erstellen.
-trait LetztesLevel: Debug + AsRef<Option<Level>> + AsMut<Option<Level>> + Send {}
-impl<T: Debug + AsRef<Option<Level>> + AsMut<Option<Level>> + Send> LetztesLevel for T {}
-
 /// Ein `Kontakt` erlaubt warten auf ein bestimmtes [`Trigger`]-Ereignis.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Kontakt {
     /// Der Name des Kontaktes.
     name: Name,
     /// Wann wird der Kontakt ausgelöst.
     trigger: Trigger,
     /// Die letzte bekannte [Level] eines [`Kontaktes`](Kontakt).
-    letztes_level: Arc<Mutex<dyn LetztesLevel>>,
+    letztes_level: Option<Level>,
     /// Der Anschluss des Kontaktes.
-    anschluss: Arc<Mutex<Either<InputAnschluss, InputSerialisiert>>>,
-    /// Wer interessiert sich für das [`Trigger`]-Event.
-    senders: Arc<Mutex<Vec<SomeLevelSender>>>,
+    anschluss: Either<InputAnschluss, InputSerialisiert>,
 }
 
 /// Entferne den Anschluss aus dem Either und ersetzte ihn durch seine serialisierbare
@@ -83,8 +60,7 @@ fn interrupt_zurücksetzen(anschluss: &mut InputAnschluss, kontakt_name: &Name) 
 
 impl Drop for Kontakt {
     fn drop(&mut self) {
-        let mut kontakt_anschluss = self.anschluss.lock();
-        if let Either::Left(anschluss) = &mut *kontakt_anschluss {
+        if let Either::Left(anschluss) = &mut self.anschluss {
             interrupt_zurücksetzen(anschluss, &self.name);
         }
     }
@@ -104,100 +80,27 @@ impl Kontakt {
         name: Name,
         mut anschluss: InputAnschluss,
         trigger: Trigger,
-        letztes_level: impl 'static + Debug + AsRef<Option<Level>> + AsMut<Option<Level>> + Send,
-        aktualisieren_sender: SomeAktualisierenSender,
+        letztes_level: Option<Level>,
+        sender: channel::Sender<KontaktBefehl>,
     ) -> Result<Self, (Fehler, InputAnschluss)> {
-        let senders: Arc<Mutex<Vec<SomeLevelSender>>> = Arc::new(Mutex::new(Vec::new()));
-        let letztes_level = Arc::new(Mutex::new(letztes_level));
-
-        let name_clone = name.clone();
-        let senders_clone = Arc::clone(&senders);
-        let trigger_copy = trigger;
-        let letztes_level_clone = Arc::clone(&letztes_level);
-        let aktualisieren_sender = Mutex::new(aktualisieren_sender);
         let set_async_interrupt_result =
             anschluss.setze_async_interrupt(Trigger::Both, move |event| {
-                let neues_level = event.trigger.neues_level().expect("Unexpected Trigger value.");
-                {
-                    let mut guard = letztes_level_clone.lock();
-                    let letztes_level_mut = guard.as_mut();
-                    *letztes_level_mut = Some(neues_level);
-                }
-                let callback_aufrufen = (trigger_copy & event.trigger) != Trigger::Disabled;
-                if let Err(fehler) = aktualisieren_sender.lock().send(Aktualisieren) {
+                let Some(neues_level) = event.trigger.neues_level() else {
+                    return;
+                };
+                if let Err(fehler) = sender.try_send(KontaktBefehl::Ausgelöst(neues_level)) {
                     log::error!(
-                        "Kein Empfänger für Aktualisieren-Nachricht bei Level-Änderung des \
-                         Kontaktes {}: {:?}",
-                        name_clone.0,
-                        fehler
+                        "Kontakt-Event konnte nicht an den Modell-Task gesendet werden: {fehler:?}"
                     );
-                }
-                if callback_aufrufen {
-                    let aktuelle_senders = &mut *senders_clone.lock();
-                    // Iteriere über alle registrierten Kanäle und schicke über sie das neue Level.
-                    let mut next = aktuelle_senders.len().checked_sub(1);
-                    while let Some(index) = next {
-                        // 0 <= index < senders.len()
-                        #[expect(
-                            clippy::indexing_slicing,
-                            reason = "range-based for-loop nicht sinnvoll, da disconnected Sender \
-                                      entfernt werden sollen."
-                        )]
-                        match aktuelle_senders[index].send(neues_level) {
-                            Ok(()) => next = index.checked_sub(1),
-                            Err(SendError(_level)) => {
-                                // channel was disconnected, so no need to send to it anymore.
-                                // swap_remove ist kein Problem, da in zukünftigen
-                                // Schleifendurchläufen nur Sender mit kleinerem Index betrachtet
-                                // werden.
-                                let _ = aktuelle_senders.swap_remove(index);
-                            },
-                        }
-                    }
                 }
             });
 
         match set_async_interrupt_result {
-            Ok(()) => Ok(Kontakt {
-                name,
-                trigger,
-                letztes_level,
-                anschluss: Arc::new(Mutex::new(Either::Left(anschluss))),
-                senders,
-            }),
+            Ok(()) => {
+                Ok(Kontakt { name, trigger, letztes_level, anschluss: Either::Left(anschluss) })
+            },
             Err(fehler) => Err((fehler, anschluss)),
         }
-    }
-
-    /// Registriere einen neuen Channel, der auf das Trigger-Event reagiert.
-    /// Rückgabewert ist der zugehörige `Receiver`.
-    pub fn registriere_trigger_channel(&mut self) -> Receiver<Level> {
-        let (sender, receiver) = channel();
-        let senders = &mut *self.senders.lock();
-        senders.push(SomeLevelSender::from(sender));
-        receiver
-    }
-
-    /// Registriere einen neuen Channel, der auf das Trigger-Event reagiert.
-    /// Das übergebene Funktion wird mit dem neuen [`Level`] aufgerufen,
-    /// das Ergebnis wird mit dem [`Sender`] geschickt.
-    pub fn registriere_trigger_sender<T, F>(&mut self, sender: Sender<T>, erzeuge_nachricht: F)
-    where
-        T: 'static + Send,
-        F: 'static + Fn(Level) -> T + Clone + Send,
-    {
-        let senders = &mut *self.senders.lock();
-        senders.push(SomeLevelSender::from((sender, erzeuge_nachricht)));
-    }
-
-    /// Blockiere den aktuellen Thread bis das aktuelle Trigger-Event ausgelöst wird.
-    ///
-    /// ## Errors
-    ///
-    /// Alle zugehörigen [`Sender`] wurden gedroppt.
-    pub fn warte_auf_trigger(&mut self) -> Result<Level, RecvError> {
-        let receiver = self.registriere_trigger_channel();
-        receiver.recv()
     }
 
     /// Wann wird der Kontakt ausgelöst.
@@ -240,13 +143,13 @@ impl Serialisiere<KontaktSerialisiert> for Kontakt {
     fn serialisiere(&self) -> KontaktSerialisiert {
         KontaktSerialisiert {
             name: self.name.clone(),
-            anschluss: serialisiere_anschluss(&*self.anschluss.lock()),
+            anschluss: serialisiere_anschluss(&self.anschluss),
             trigger: self.trigger,
         }
     }
 
-    fn anschlüsse(self) -> Anschlüsse {
-        if let Either::Left(mut anschluss) = entferne_anschluss(&mut *self.anschluss.lock()) {
+    fn anschlüsse(mut self) -> Anschlüsse {
+        if let Either::Left(mut anschluss) = entferne_anschluss(&mut self.anschluss) {
             interrupt_zurücksetzen(&mut anschluss, &self.name);
             anschluss.anschlüsse()
         } else {
@@ -256,7 +159,7 @@ impl Serialisiere<KontaktSerialisiert> for Kontakt {
 }
 
 impl Reserviere<Kontakt> for KontaktSerialisiert {
-    type MoveArg = SomeAktualisierenSender;
+    type MoveArg = channel::Sender<KontaktBefehl>;
     type MutRefArg = ();
     type RefArg = ();
 
@@ -278,17 +181,7 @@ impl Reserviere<Kontakt> for KontaktSerialisiert {
                 Fehler { fehler, anschlüsse } => return Fehler { fehler, anschlüsse },
             };
         let letztes_level = anschluss.lese().ok();
-        let aktualisieren_sender = move_arg;
-        match (
-            Kontakt::neu(
-                self.name,
-                anschluss,
-                self.trigger,
-                Steuerung::neu(letztes_level, aktualisieren_sender.clone()),
-                aktualisieren_sender,
-            ),
-            fehler,
-        ) {
+        match (Kontakt::neu(self.name, anschluss, self.trigger, letztes_level, move_arg), fehler) {
             (Ok(anschluss), None) => Wert { anschluss, anschlüsse },
             (Ok(anschluss), Some(fehler)) => WertMitWarnungen { anschluss, fehler, anschlüsse },
             (Err((kontakt_fehler, anschluss)), fehler) => {
@@ -332,6 +225,6 @@ impl<T: MitKontakt> MitKontakt for Option<T> {
 
 impl MitKontakt for Kontakt {
     fn aktuelles_level_und_trigger(&self) -> Option<(Option<Level>, Trigger)> {
-        Some((*self.letztes_level.lock().as_ref(), self.trigger))
+        Some((self.letztes_level, self.trigger))
     }
 }

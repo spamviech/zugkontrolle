@@ -10,8 +10,8 @@ use std::{
 
 use parking_lot::RwLock;
 use smol::{LocalExecutor, channel};
+use zugkontrolle_anschluss::Lager;
 use zugkontrolle_anschluss::level::Level;
-use zugkontrolle_anschluss::{Lager, OutputAnschluss};
 
 use crate::{
     id::AnyIdSteuerungSerialisiert,
@@ -20,6 +20,7 @@ use crate::{
             Fahrtrichtung, Geschwindigkeit, GeschwindigkeitSerialisiert,
             Name as GeschwindigkeitName,
         },
+        kontakt::Kontakt,
         plan::{AktionMitIds, Einstellungen, PlanMitIds},
         streckenabschnitt::{
             Name as StreckenabschnittName, Streckenabschnitt, StreckenabschnittSerialisiert,
@@ -167,8 +168,8 @@ pub enum KontaktBefehl {
     Warten { antwort: Antwort<Level> },
     /// Interrupt hat ein neues Level gemeldet.
     Ausgelöst(Level),
-    /// Anschluss aus der Queue entnehmen.
-    Entnehmen { antwort: Antwort<OutputAnschluss> },
+    /// Kontakt aus der Queue entnehmen.
+    Entnehmen { antwort: Antwort<Kontakt> },
 }
 
 /// Registry für Geräte-Sender. Die Einträge besitzen keine Gerätehandles.

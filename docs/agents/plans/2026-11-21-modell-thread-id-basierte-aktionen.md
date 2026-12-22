@@ -223,12 +223,12 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
   `smol::future::block_on`, Dispatcher-Schleife, Registry (`Rc<RefCell<..>>` mit `Sender`s je Gerätetyp), Task-Tabelle für `Abbrechen`;
   Geräte-Befehls-enums (`GeschwindigkeitBefehl`, `StreckenabschnittBefehl`, `WeicheBefehl<R>`, `KontaktBefehl`) und Geräte-Task-Schleifen
   (`recv` → `antwort.is_closed()` prüfen → Befehl ausführen → antworten).
-- [-] **B – Geräte mutex-frei**: `Geschwindigkeit { leiter }`, `Streckenabschnitt { anschluss }`, `Weiche { richtung, anschlüsse, zurücksetzen }` ohne `Arc<Mutex>`
+- [x] **B – Geräte mutex-frei**: `Geschwindigkeit { leiter }`, `Streckenabschnitt { anschluss }`, `Weiche { richtung, anschlüsse, zurücksetzen }` ohne `Arc<Mutex>`
   und ohne `Clone`; Teilschritt-Methoden (`geschwindigkeit`, Umdrehen-Teilschritte, `fahrtrichtung_*`, `strom`, `schalten_start/ende`);
   Makros `umdrehen_mittelleiter!`/`fahrtrichtung_zweileiter!`, `async_*`, `AsyncAktion`, `Weiche::async_schalten/schalten_aux`, `Arc::try_unwrap`-Workarounds entfernen.
   `Kontakt`: Callback sendet `KontaktBefehl::Ausgelöst(level)` an die eigene Queue (Sender wird beim Erzeugen übergeben; Channel vor dem Spawn des Tasks anlegen),
   `senders`/`letztes_level`/`anschluss` ohne Mutex, `registriere_trigger_*`/`warte_auf_trigger` entfernen; Waiter-Liste im Kontakt-Task;
-  `Reserviere`-`MoveArg` ohne `SomeAktualisierenSender`.
+  `Reserviere`-`MoveArg` ohne `SomeAktualisierenSender`. Das Anlegen der Kontakt-Queue, Spawn des Kontakt-Tasks und die Lebenszyklus-Aufrufer, die den Sender liefern, werden in E umgesetzt.
 - [ ] **C – Async-Abläufe** (nach B): Geräte-Task-Abläufe gemäß Tabelle als `async fn` (Geschwindigkeit setzen/Umdrehen/Fahrtrichtung, Strom, Weiche schalten, Kontakt warten);
   Aktions-/Plan-Task (`async fn`: Befehl senden + Antwort, verschachtelter Plan, `endlosschleife`, `WartenFür`, Abbruch mit Aktions-Index);
   Status-Ereignisse nach jedem Teilschritt; `AusführungBeendet` am Ende.
