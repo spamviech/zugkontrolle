@@ -103,6 +103,17 @@ impl Kontakt {
         }
     }
 
+    /// Der Name des Kontaktes.
+    #[must_use]
+    pub fn name(&self) -> &Name {
+        &self.name
+    }
+
+    /// Aktualisiere den zuletzt bekannten Kontakt-Level.
+    pub fn setze_level(&mut self, level: Option<Level>) {
+        self.letztes_level = level;
+    }
+
     /// Wann wird der Kontakt ausgelöst.
     #[must_use]
     pub fn trigger(&self) -> Trigger {
