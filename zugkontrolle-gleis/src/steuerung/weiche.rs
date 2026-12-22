@@ -78,6 +78,14 @@ impl<R: MitRichtung<R>> Steuerung<R> for R {
 }
 
 impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
+    /// Erhalte den Schaltzustand eines Richtungsanschlusses.
+    pub(crate) fn anschluss_fließend<R>(&self, richtung: &R) -> Fließend
+    where
+        Anschlüsse: Nachschlagen<R, OutputAnschluss>,
+    {
+        self.anschlüsse.erhalte(richtung).fließend()
+    }
+
     /// Setze die neue Richtung und aktiviere den zugehörigen Anschluss.
     pub fn schalten_start<Richtung>(
         &mut self,
@@ -88,14 +96,9 @@ impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
         Richtung: Clone,
         Anschlüsse: Nachschlagen<Richtung, OutputAnschluss>,
     {
-        let zurücksetzen = self.richtung.einstellen(neue_richtung.clone());
-        if let Err(fehler) =
-            self.anschlüsse.erhalte_mut(&neue_richtung).einstellen(Fließend::Fließend)
-        {
-            self.richtung.zurücksetzen(zurücksetzen);
-            return Err(fehler);
-        }
-        Ok(zurücksetzen)
+        self.schalten_start_mit(neue_richtung, |anschlüsse, richtung| {
+            anschlüsse.erhalte_mut(richtung).einstellen(Fließend::Fließend)
+        })
     }
 
     /// Deaktiviere den Anschluss für die aktuelle Richtung.
@@ -109,8 +112,39 @@ impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
         Richtung: Clone,
         Anschlüsse: Nachschlagen<Richtung, OutputAnschluss>,
     {
-        if let Err(fehler) = self.anschlüsse.erhalte_mut(richtung).einstellen(Fließend::Gesperrt)
-        {
+        self.schalten_ende_mit(richtung, zurücksetzen, |anschlüsse, richtung| {
+            anschlüsse.erhalte_mut(richtung).einstellen(Fließend::Gesperrt)
+        })
+    }
+
+    pub(crate) fn schalten_start_mit<Richtung, Fehler>(
+        &mut self,
+        neue_richtung: Richtung,
+        schalten: impl FnOnce(&mut Anschlüsse, &Richtung) -> Result<(), Fehler>,
+    ) -> Result<T::Zurücksetzen, Fehler>
+    where
+        T: Steuerung<Richtung>,
+        Richtung: Clone,
+    {
+        let zurücksetzen = self.richtung.einstellen(neue_richtung.clone());
+        if let Err(fehler) = schalten(&mut self.anschlüsse, &neue_richtung) {
+            self.richtung.zurücksetzen(zurücksetzen);
+            return Err(fehler);
+        }
+        Ok(zurücksetzen)
+    }
+
+    pub(crate) fn schalten_ende_mit<Richtung, Fehler>(
+        &mut self,
+        richtung: &Richtung,
+        zurücksetzen: T::Zurücksetzen,
+        schalten: impl FnOnce(&mut Anschlüsse, &Richtung) -> Result<(), Fehler>,
+    ) -> Result<(), Fehler>
+    where
+        T: Steuerung<Richtung>,
+        Richtung: Clone,
+    {
+        if let Err(fehler) = schalten(&mut self.anschlüsse, richtung) {
             self.richtung.zurücksetzen(zurücksetzen);
             return Err(fehler);
         }

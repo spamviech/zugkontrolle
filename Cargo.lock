@@ -4394,6 +4394,7 @@ dependencies = [
  "serde",
  "smol",
  "zugkontrolle-anschluss",
+ "zugkontrolle-argumente",
  "zugkontrolle-id",
  "zugkontrolle-macros",
  "zugkontrolle-typen",

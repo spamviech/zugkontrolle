@@ -730,86 +730,8 @@ impl Drop for ModellHandle {
 }
 
 #[cfg(test)]
-mod test {
-    use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
-
-    use zugkontrolle_anschluss::polarität::Fließend;
-    use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
-
-    use super::{Einstellungen, LocalExecutor, Registry, Timer, plan_ausführen};
-    use crate::steuerung::{
-        plan::{AktionEnum, AktionStreckenabschnitt, AktionWarten, PlanEnum},
-        streckenabschnitt,
-    };
-
-    fn einstellungen() -> Einstellungen {
-        Einstellungen {
-            pwm_frequenz: NichtNegativ::neu_unchecked(50.0),
-            verhältnis_fahrspannung_überspannung: NullBisEins::MAX,
-            stopp_zeit: Duration::ZERO,
-            umdrehen_zeit: Duration::ZERO,
-            schalten_zeit: Duration::ZERO,
-        }
-    }
-
-    #[test]
-    fn plan_verschachtelt_mit_timer() {
-        let innerer = PlanEnum {
-            aktionen: vec![AktionEnum::Warten(AktionWarten::WartenFür { zeit: Duration::ZERO })],
-            endlosschleife: false,
-        };
-        let plan =
-            PlanEnum { aktionen: vec![AktionEnum::Ausführen(innerer)], endlosschleife: false };
-        let registry = Rc::new(RefCell::new(Registry::default()));
-
-        smol::block_on(plan_ausführen(plan, einstellungen(), registry))
-            .expect("Verschachtelter Timer-Plan läuft durch");
-    }
-
-    #[test]
-    fn plan_endlosschleife_lässt_sich_droppen() {
-        let executor = LocalExecutor::new();
-        let task_executor = executor.clone();
-        smol::block_on(executor.run(async move {
-            let plan = PlanEnum {
-                aktionen: vec![AktionEnum::Warten(AktionWarten::WartenFür {
-                    zeit: Duration::from_millis(1),
-                })],
-                endlosschleife: true,
-            };
-            let task = task_executor.spawn(plan_ausführen(
-                plan,
-                einstellungen(),
-                Rc::new(RefCell::new(Registry::default())),
-            ));
-            Timer::after(Duration::from_millis(5)).await;
-            drop(task);
-        }));
-    }
-
-    #[test]
-    fn plan_fehlermeldung_enthält_aktionsindex() {
-        let plan = PlanEnum {
-            aktionen: vec![
-                AktionEnum::Warten(AktionWarten::WartenFür { zeit: Duration::ZERO }),
-                AktionEnum::Streckenabschnitt(AktionStreckenabschnitt::Strom {
-                    streckenabschnitt: streckenabschnitt::Name("fehlt".to_owned()),
-                    fließend: Fließend::Fließend,
-                }),
-            ],
-            endlosschleife: false,
-        };
-        let registry = Rc::new(RefCell::new(Registry {
-            streckenabschnitte: HashMap::new(),
-            ..Registry::default()
-        }));
-
-        assert!(matches!(
-            smol::block_on(plan_ausführen(plan, einstellungen(), registry)),
-            Err((1, fehler)) if fehler == "NameUnbekannt"
-        ));
-    }
-}
+#[path = "modell/test.rs"]
+mod test;
 
 /// Modell-Thread-Fassade.
 #[derive(Debug)]

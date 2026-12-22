@@ -229,7 +229,7 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
   `Kontakt`: Callback sendet `KontaktBefehl::Ausgelöst(level)` an die eigene Queue (Sender wird beim Erzeugen übergeben; Channel vor dem Spawn des Tasks anlegen),
   `senders`/`letztes_level`/`anschluss` ohne Mutex, `registriere_trigger_*`/`warte_auf_trigger` entfernen; Waiter-Liste im Kontakt-Task;
   `Reserviere`-`MoveArg` ohne `SomeAktualisierenSender`. Das Anlegen der Kontakt-Queue, Spawn des Kontakt-Tasks und die Lebenszyklus-Aufrufer, die den Sender liefern, werden in E umgesetzt.
-- [ ] **C – Async-Abläufe** (nach B): Geräte-Task-Abläufe gemäß Tabelle als `async fn` (Geschwindigkeit setzen/Umdrehen/Fahrtrichtung, Strom, Weiche schalten, Kontakt warten);
+- [-] **C – Async-Abläufe** (nach B): Geräte-Task-Abläufe gemäß Tabelle als `async fn` (Geschwindigkeit setzen/Umdrehen/Fahrtrichtung, Strom, Weiche schalten, Kontakt warten);
   Aktions-/Plan-Task (`async fn`: Befehl senden + Antwort, verschachtelter Plan, `endlosschleife`, `WartenFür`, Abbruch mit Aktions-Index);
   Status-Ereignisse nach jedem Teilschritt; `AusführungBeendet` am Ende.
 - [ ] **D – GUI-Kopie** (nach B; parallel zu E möglich): `MitSteuerung`-Typen auf Anzeige-Typen umstellen (`Option<WeicheSerialisiert<..>>`, `KontaktAnzeige`, `GeschwindigkeitStatus`, `StreckenabschnittStatus`);
