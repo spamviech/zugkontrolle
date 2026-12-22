@@ -218,7 +218,7 @@ Alle Hardware-Zugriffe und mehrstufigen Aktionen wandern in den Modell-Thread; d
 Task-Gruppen A–F können jeweils als eigener Commit umgesetzt werden, die Phase ist erst mit F lauffähig.
 
 **Tasks**:
-- [ ] **A – Fundament**: `smol` als workspace-dependency; `zugkontrolle-gleis/src/modell.rs` mit `Befehl`, `Ereignis`, `Status`, `Antwort<T>`,
+- [x] **A – Fundament**: `smol` als workspace-dependency; `zugkontrolle-gleis/src/modell.rs` mit `Befehl`, `Ereignis`, `Status`, `Antwort<T>`,
   `AusführungsId`, `ModellHandle` (`try_send`, Drop beendet), `Modell::starten(lager: Arc<RwLock<Lager>>, sender)`: eigener `std::thread`, `LocalExecutor` +
   `smol::future::block_on`, Dispatcher-Schleife, Registry (`Rc<RefCell<..>>` mit `Sender`s je Gerätetyp), Task-Tabelle für `Abbrechen`;
   Geräte-Befehls-enums (`GeschwindigkeitBefehl`, `StreckenabschnittBefehl`, `WeicheBefehl<R>`, `KontaktBefehl`) und Geräte-Task-Schleifen

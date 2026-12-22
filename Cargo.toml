@@ -311,6 +311,7 @@ path = "zugkontrolle-widget"
 version = "3.0.0"
 
 [workspace.dependencies]
+smol = "2.0.2"
 associated_list = "0.2.0"
 async-io = "2.3.0"
 cargo_metadata = "0.23.1"
