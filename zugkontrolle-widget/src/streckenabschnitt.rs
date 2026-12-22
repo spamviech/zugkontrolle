@@ -267,7 +267,7 @@ where
     fn iter_map(
         (name, streckenabschnitt): (&Name, &Streckenabschnitt),
     ) -> (UniCaseOrd<Name>, (String, Farbe, OutputSerialisiert)) {
-        let anschluss = &*streckenabschnitt.lock_anschluss();
+        let anschluss = streckenabschnitt.anschluss();
         (
             UniCaseOrd::neu(name.clone()),
             (anschluss.to_string(), streckenabschnitt.farbe(), anschluss.serialisiere()),

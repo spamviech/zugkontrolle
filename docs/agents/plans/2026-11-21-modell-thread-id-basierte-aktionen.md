@@ -215,7 +215,7 @@ werden bei Bedarf über `Zustand::verknüpfe` aus `PlanMitIds` erzeugt. Keine Ve
 Dependencies: **Phase 1**.
 
 Alle Hardware-Zugriffe und mehrstufigen Aktionen wandern in den Modell-Thread; der GUI-Thread arbeitet auf Beschreibung + Status.
-Task-Gruppen A–F können jeweils als eigener Commit umgesetzt werden, die Phase ist erst mit F lauffähig.
+Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**. B muss vor C abgeschlossen sein, da die Modell-Abläufe die mutex-freien `&mut`-Gerätemethoden und Kontakt-Queue benötigen. F folgt auf C, D und E, da Anwendung und Klicks die ausführbaren Modellbefehle, GUI-Statuskopien und Modell-Lebenszyklus voraussetzen. Zwischenstände der Task-Gruppen müssen nicht jeweils workspace-lauffähig sein; Phase 2 ist erst mit F lauffähig.
 
 **Tasks**:
 - [x] **A – Fundament**: `smol` als workspace-dependency; `zugkontrolle-gleis/src/modell.rs` mit `Befehl`, `Ereignis`, `Status`, `Antwort<T>`,
@@ -223,22 +223,22 @@ Task-Gruppen A–F können jeweils als eigener Commit umgesetzt werden, die Phas
   `smol::future::block_on`, Dispatcher-Schleife, Registry (`Rc<RefCell<..>>` mit `Sender`s je Gerätetyp), Task-Tabelle für `Abbrechen`;
   Geräte-Befehls-enums (`GeschwindigkeitBefehl`, `StreckenabschnittBefehl`, `WeicheBefehl<R>`, `KontaktBefehl`) und Geräte-Task-Schleifen
   (`recv` → `antwort.is_closed()` prüfen → Befehl ausführen → antworten).
-- [ ] **B – Geräte mutex-frei**: `Geschwindigkeit { leiter }`, `Streckenabschnitt { anschluss }`, `Weiche { richtung, anschlüsse, zurücksetzen }` ohne `Arc<Mutex>`
+- [-] **B – Geräte mutex-frei**: `Geschwindigkeit { leiter }`, `Streckenabschnitt { anschluss }`, `Weiche { richtung, anschlüsse, zurücksetzen }` ohne `Arc<Mutex>`
   und ohne `Clone`; Teilschritt-Methoden (`geschwindigkeit`, Umdrehen-Teilschritte, `fahrtrichtung_*`, `strom`, `schalten_start/ende`);
   Makros `umdrehen_mittelleiter!`/`fahrtrichtung_zweileiter!`, `async_*`, `AsyncAktion`, `Weiche::async_schalten/schalten_aux`, `Arc::try_unwrap`-Workarounds entfernen.
   `Kontakt`: Callback sendet `KontaktBefehl::Ausgelöst(level)` an die eigene Queue (Sender wird beim Erzeugen übergeben; Channel vor dem Spawn des Tasks anlegen),
   `senders`/`letztes_level`/`anschluss` ohne Mutex, `registriere_trigger_*`/`warte_auf_trigger` entfernen; Waiter-Liste im Kontakt-Task;
   `Reserviere`-`MoveArg` ohne `SomeAktualisierenSender`.
-- [ ] **C – Async-Abläufe**: Geräte-Task-Abläufe gemäß Tabelle als `async fn` (Geschwindigkeit setzen/Umdrehen/Fahrtrichtung, Strom, Weiche schalten, Kontakt warten);
+- [ ] **C – Async-Abläufe** (nach B): Geräte-Task-Abläufe gemäß Tabelle als `async fn` (Geschwindigkeit setzen/Umdrehen/Fahrtrichtung, Strom, Weiche schalten, Kontakt warten);
   Aktions-/Plan-Task (`async fn`: Befehl senden + Antwort, verschachtelter Plan, `endlosschleife`, `WartenFür`, Abbruch mit Aktions-Index);
   Status-Ereignisse nach jedem Teilschritt; `AusführungBeendet` am Ende.
-- [ ] **D – GUI-Kopie**: `MitSteuerung`-Typen auf Anzeige-Typen umstellen (`Option<WeicheSerialisiert<..>>`, `KontaktAnzeige`, `GeschwindigkeitStatus`, `StreckenabschnittStatus`);
+- [ ] **D – GUI-Kopie** (nach B; parallel zu E möglich): `MitSteuerung`-Typen auf Anzeige-Typen umstellen (`Option<WeicheSerialisiert<..>>`, `KontaktAnzeige`, `GeschwindigkeitStatus`, `StreckenabschnittStatus`);
   `MitRichtung`/`MitKontakt` für Anzeige-Typen; `Zustand`/`Gleis<T>` halten Kopie; `Gleise::{streckenabschnitt, geschwindigkeit, ..}`-Zugriffe und `draw` lesen die Kopie;
   `Nachricht::Modell(Ereignis)` aktualisiert die Kopie und löst Neuzeichnen aus.
-- [ ] **E – Lebenszyklus**: `Geschwindigkeit/Streckenabschnitt hinzufügen/entfernen`, `anschlüsse_anpassen`/`steuerung_aktualisieren` als Tasks im Modell:
+- [ ] **E – Lebenszyklus** (nach B; parallel zu D möglich): `Geschwindigkeit/Streckenabschnitt hinzufügen/entfernen`, `anschlüsse_anpassen`/`steuerung_aktualisieren` als Tasks im Modell:
   altes Gerät per `Entnehmen` zurückholen, `Lager` synchron nutzen (Reservieren + Wiederherstellen, `SteuerungAktualisierenFehler` nach `modell`), neuen Geräte-Task spawnen, Registry aktualisieren,
   Gleis entfernen (`Befehl::GleisSteuerung{None}`), `laden` zweistufig (siehe Migration Notes), `speichern` aus der Kopie; Antworten per `Task::perform`.
-- [ ] **F – Anwendung/Klicks**: `Zugkontrolle` hält `ModellHandle`; `aktion_ausführen`/`async_aktion_ausführen` und das `lager`-Feld entfallen; Klicks (`gleise/update.rs`) und Widget (`AktionGeschwindigkeit` mit `Name`)
+- [ ] **F – Anwendung/Klicks** (nach C, D und E): `Zugkontrolle` hält `ModellHandle`; `aktion_ausführen`/`async_aktion_ausführen` und das `lager`-Feld entfallen; Klicks (`gleise/update.rs`) und Widget (`AktionGeschwindigkeit` mit `Name`)
   senden `Befehl::AktionAusführen` mit Ids; `src/main.rs` übergibt `Lager` an das Modell; `AsyncNachricht`/`Aktualisieren`-Pfad für Steuerungen entfernen
   (Kontakt-Level läuft über `Status`); `aktualisieren::Steuerung<T>` löschen, `MitSteuerung::steuerung_mut` ohne `sender`; handle-basierte `Aktion`/`Plan`/`Ausführen`/`async_ausführen!` und `Zustand::verknüpfe` löschen.
 - [ ] Docs (Modul-Docs `modell`, `plan`), `ChangeLog.md` aktualisieren.

@@ -1,28 +1,13 @@
 //! Schaltbare Gleise.
 
-use std::{
-    fmt::Debug,
-    hash::Hash,
-    mem,
-    sync::{Arc, mpsc::Sender},
-    thread::{JoinHandle, sleep},
-    time::Duration,
-};
-
-use log::debug;
-use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::{fmt::Debug, hash::Hash, mem, time::Duration};
 use zugkontrolle_anschluss::{
     Fehler, Lager, OutputAnschluss,
     de_serialisieren::{self, Anschlüsse, Reserviere, Serialisiere},
     polarität::Fließend,
 };
 use zugkontrolle_typen::{MitName, nachschlagen::Nachschlagen};
-
-use crate::{
-    steuerung::aktualisieren::{self, SomeAktualisierenSender},
-    steuerung::plan::async_ausführen,
-};
 
 /// Name einer [`Weiche`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -36,29 +21,20 @@ impl<R, A> MitName for Weiche<R, A> {
 
 // inklusive Kreuzung
 /// [`Name`], aktuelle Richtung und Anschlüsse einer Weiche.
-#[derive(Debug, zugkontrolle_macros::Clone)]
+#[derive(Debug)]
 pub struct Weiche<Richtung, Anschlüsse> {
     /// Der Name der Weiche.
     name: Name,
     /// Die aktuelle und eventuell weitere Richtungen einer [`Weiche`].
-    richtung: Arc<Mutex<aktualisieren::Steuerung<Richtung>>>,
+    richtung: Richtung,
     /// Die Anschlüsse der Weiche.
-    anschlüsse: Arc<Mutex<Anschlüsse>>,
+    anschlüsse: Anschlüsse,
 }
 
 impl<Richtung, Anschlüsse> Weiche<Richtung, Anschlüsse> {
     /// Erstelle eine neue [`Weichen-Steuerung`](Weiche).
-    pub fn neu(
-        name: Name,
-        richtung: Richtung,
-        anschlüsse: Anschlüsse,
-        sender: impl Into<SomeAktualisierenSender>,
-    ) -> Self {
-        Weiche {
-            name,
-            richtung: Arc::new(Mutex::new(aktualisieren::Steuerung::neu(richtung, sender))),
-            anschlüsse: Arc::new(Mutex::new(anschlüsse)),
-        }
+    pub fn neu(name: Name, richtung: Richtung, anschlüsse: Anschlüsse) -> Self {
+        Weiche { name, richtung, anschlüsse }
     }
 }
 
@@ -66,14 +42,14 @@ impl<Richtung: Clone, Anschlüsse> Weiche<Richtung, Anschlüsse> {
     /// Erhalte die aktuelle Richtung einer [`Weiche`].
     #[must_use]
     pub fn richtung(&self) -> Richtung {
-        self.richtung.lock().as_ref().clone()
+        self.richtung.clone()
     }
 }
 
 impl<Richtung, Anschlüsse> Weiche<Richtung, Anschlüsse> {
     /// Erhalte einen Teil der aktuellen Richtung einer [`Weiche`].
     pub fn richtung_ausschnitt<T: Clone>(&self, formatter: impl FnOnce(&Richtung) -> &T) -> T {
-        formatter(self.richtung.lock().as_ref()).clone()
+        formatter(&self.richtung).clone()
     }
 }
 
@@ -117,120 +93,48 @@ impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
         Richtung: Clone,
         Anschlüsse: Nachschlagen<Richtung, OutputAnschluss>,
     {
-        Self::schalten_aux(
-            &self.richtung,
-            &self.anschlüsse,
-            richtung,
-            schalten_zeit,
-            None::<fn()>,
-        )?;
-        Ok(())
+        let zurücksetzen = self.schalten_start(richtung.clone())?;
+        std::thread::sleep(schalten_zeit);
+        self.schalten_ende(&richtung, zurücksetzen)
     }
 
-    /// Implementierung für [`schalten`](Weiche::schalten).
-    fn schalten_aux<Richtung>(
-        richtung: &Arc<Mutex<aktualisieren::Steuerung<T>>>,
-        anschlüsse: &Arc<Mutex<Anschlüsse>>,
+    /// Setze die neue Richtung und aktiviere den zugehörigen Anschluss.
+    pub fn schalten_start<Richtung>(
+        &mut self,
         neue_richtung: Richtung,
-        schalten_zeit: Duration,
-        aktualisieren: Option<impl FnOnce()>,
+    ) -> Result<T::Zurücksetzen, Fehler>
+    where
+        T: Steuerung<Richtung>,
+        Richtung: Clone,
+        Anschlüsse: Nachschlagen<Richtung, OutputAnschluss>,
+    {
+        let zurücksetzen = self.richtung.einstellen(neue_richtung.clone());
+        if let Err(fehler) =
+            self.anschlüsse.erhalte_mut(&neue_richtung).einstellen(Fließend::Fließend)
+        {
+            self.richtung.zurücksetzen(zurücksetzen);
+            return Err(fehler);
+        }
+        Ok(zurücksetzen)
+    }
+
+    /// Deaktiviere den Anschluss für die aktuelle Richtung.
+    pub fn schalten_ende<Richtung>(
+        &mut self,
+        richtung: &Richtung,
+        zurücksetzen: T::Zurücksetzen,
     ) -> Result<(), Fehler>
     where
         T: Steuerung<Richtung>,
         Richtung: Clone,
         Anschlüsse: Nachschlagen<Richtung, OutputAnschluss>,
     {
-        let mut richtung_guard = richtung.lock();
-        let weiche_richtung = richtung_guard.as_mut();
-        let richtung_zurücksetzen = weiche_richtung.einstellen(neue_richtung.clone());
-        // richtung_guard freigeben, damit Zeichnen nicht blockiert wird.
-        drop(richtung_guard);
-        if let Some(aktualisieren) = aktualisieren {
-            aktualisieren();
+        if let Err(fehler) = self.anschlüsse.erhalte_mut(richtung).einstellen(Fließend::Gesperrt)
+        {
+            self.richtung.zurücksetzen(zurücksetzen);
+            return Err(fehler);
         }
-        /// Rufe bei einem [`Err`]  [`zurücksetzten`](WeicheSteuerung::zurücksetzen) auf und geben
-        /// den Fehler zurück.
-        macro_rules! bei_fehler_zurücksetzen {
-            ($result:expr) => {
-                if let Err(fehler) = $result {
-                    let mut richtung_guard = richtung.lock();
-                    let weiche_richtung = richtung_guard.as_mut();
-                    weiche_richtung.zurücksetzen(richtung_zurücksetzen);
-                    return Err(fehler);
-                }
-            };
-        }
-        // Reserviere die Anschlüsse bis der gesamte Schaltvorgang abgeschlossen ist.
-        let mut anschlüsse_guard = anschlüsse.lock();
-        bei_fehler_zurücksetzen!(
-            anschlüsse_guard.erhalte_mut(&neue_richtung).einstellen(Fließend::Fließend)
-        );
-        sleep(schalten_zeit);
-        bei_fehler_zurücksetzen!(
-            anschlüsse_guard.erhalte_mut(&neue_richtung).einstellen(Fließend::Gesperrt)
-        );
         Ok(())
-    }
-}
-
-impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
-    /// Schalte eine [`Weiche`] auf die übergebene `Richtung`.
-    pub fn async_schalten<Richtung, Nachricht>(
-        &mut self,
-        richtung: Richtung,
-        schalten_zeit: Duration,
-        sender: Sender<Nachricht>,
-        erzeuge_aktualisieren_nachricht: Option<
-            impl 'static + FnOnce() -> Nachricht + Clone + Send,
-        >,
-        erzeuge_fehler_nachricht: impl 'static + FnOnce(Fehler) -> Nachricht + Send,
-    ) -> JoinHandle<()>
-    where
-        T: 'static + Steuerung<Richtung> + Send,
-        Richtung: 'static + Clone + Send,
-        Anschlüsse: 'static + Nachschlagen<Richtung, OutputAnschluss> + Send,
-        Nachricht: 'static + Send,
-    {
-        let name_arc: Arc<str> = Arc::from(self.name.0.as_str());
-        let name_arc_clone = Arc::clone(&name_arc);
-        let sender_clone = sender.clone();
-        let erzeuge_aktualisieren_nachricht_clone = erzeuge_aktualisieren_nachricht.clone();
-        let sende_aktualisieren_nachricht =
-            erzeuge_aktualisieren_nachricht_clone.map(|erzeuge_nachricht| {
-                move || {
-                    if let Err(fehler) = sender_clone.send(erzeuge_nachricht()) {
-                        debug!(
-                            "Kein Empfänger für Aktualisieren-Nachricht bei Schalten der Weiche \
-                             {name_arc_clone}: {fehler:?}"
-                        );
-                    }
-                }
-            });
-        #[expect(clippy::shadow_unrelated, reason = "Selber Wert, übergeben als Argument.")]
-        let schalten_aux = |(richtung, anschlüsse): &mut _,
-                            neue_richtung,
-                            schalten_zeit,
-                            sende_aktualisieren_nachricht| {
-            Self::schalten_aux(
-                richtung,
-                anschlüsse,
-                neue_richtung,
-                schalten_zeit,
-                sende_aktualisieren_nachricht,
-            )
-        };
-        async_ausführen!(
-            sender,
-            erzeuge_aktualisieren_nachricht,
-            |_mutex_clone, fehler| erzeuge_fehler_nachricht(fehler),
-            format!("für Schalten der Weiche {name_arc}"),
-            schalten_aux(
-                (Arc::clone(&self.richtung), Arc::clone(&self.anschlüsse)),
-                richtung,
-                schalten_zeit,
-                sende_aktualisieren_nachricht
-            )
-        )
     }
 }
 
@@ -261,21 +165,13 @@ where
     fn serialisiere(&self) -> WeicheSerialisiert<Richtung, S> {
         WeicheSerialisiert {
             name: self.name.clone(),
-            richtung: self.richtung.lock().as_ref().clone(),
-            anschlüsse: self.anschlüsse.lock().serialisiere(),
+            richtung: self.richtung.clone(),
+            anschlüsse: self.anschlüsse.serialisiere(),
         }
     }
 
     fn anschlüsse(self) -> Anschlüsse {
-        match Arc::try_unwrap(self.anschlüsse) {
-            Ok(mutex) => mutex.into_inner().anschlüsse(),
-            Err(_arc) => {
-                // while-Schleife (mit thread::yield bei Err) bis nur noch eine Arc-Referenz besteht
-                // (Ok wird zurückgegeben) wäre möglich, kann aber zur nicht-Terminierung führen
-                // Gebe stattdessen keine Anschlüsse zurück
-                Anschlüsse::default()
-            },
-        }
+        self.anschlüsse.anschlüsse()
     }
 }
 
@@ -284,7 +180,7 @@ where
     R: Serialisiere<S>,
     S: Reserviere<R, MoveArg = (), RefArg = (), MutRefArg = ()>,
 {
-    type MoveArg = SomeAktualisierenSender;
+    type MoveArg = ();
     type MutRefArg = ();
     type RefArg = ();
 
@@ -292,15 +188,14 @@ where
         self,
         lager: &mut Lager,
         anschlüsse: Anschlüsse,
-        move_arg: SomeAktualisierenSender,
+        _move_arg: Self::MoveArg,
         ref_arg: &Self::RefArg,
         mut_ref_arg: &mut Self::MutRefArg,
     ) -> de_serialisieren::Ergebnis<Weiche<Richtung, R>> {
         let WeicheSerialisiert { name, richtung, anschlüsse: serialisiert } = self;
-        let sender = move_arg;
         serialisiert
             .reserviere(lager, anschlüsse, (), ref_arg, mut_ref_arg)
-            .konvertiere(|anschlüsse| Weiche::neu(name, richtung, anschlüsse, sender))
+            .konvertiere(|anschlüsse| Weiche::neu(name, richtung, anschlüsse))
     }
 }
 

@@ -123,7 +123,7 @@ impl Zugkontrolle {
         // vermeidet (unmöglichen) Fehlerfall mit doppeltem Namen beim hinzufügen.
         match self.gleise.streckenabschnitt_mut(name) {
             Ok(streckenabschnitt)
-                if streckenabschnitt.lock_anschluss().serialisiere() == anschluss_definition =>
+                if streckenabschnitt.anschluss().serialisiere() == anschluss_definition =>
             {
                 streckenabschnitt.setze_farbe(farbe);
                 let titel = format!("Streckenabschnitt {} anpassen", name.0);

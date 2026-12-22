@@ -1,17 +1,17 @@
 //! Besitz und Ausführung der Hardware über einen eigenen Modell-Thread.
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     fmt::{Debug, Formatter},
     rc::Rc,
-    cell::RefCell,
     sync::{Arc, mpsc::Sender},
 };
 
 use parking_lot::RwLock;
-use smol::{channel, LocalExecutor};
-use zugkontrolle_anschluss::{Lager, OutputAnschluss};
+use smol::{LocalExecutor, channel};
 use zugkontrolle_anschluss::level::Level;
+use zugkontrolle_anschluss::{Lager, OutputAnschluss};
 
 use crate::{
     id::AnyIdSteuerungSerialisiert,
@@ -20,8 +20,10 @@ use crate::{
             Fahrtrichtung, Geschwindigkeit, GeschwindigkeitSerialisiert,
             Name as GeschwindigkeitName,
         },
-        plan::{Einstellungen, PlanMitIds, AktionMitIds},
-        streckenabschnitt::{Name as StreckenabschnittName, Streckenabschnitt, StreckenabschnittSerialisiert},
+        plan::{AktionMitIds, Einstellungen, PlanMitIds},
+        streckenabschnitt::{
+            Name as StreckenabschnittName, Streckenabschnitt, StreckenabschnittSerialisiert,
+        },
         weiche::Name as WeicheName,
     },
 };
@@ -67,11 +69,7 @@ pub enum AusführungsFehler {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Status {
     /// Aktuelle Geschwindigkeit und Fahrtrichtung.
-    Geschwindigkeit {
-        name: GeschwindigkeitName,
-        wert: u8,
-        fahrtrichtung: Option<Fahrtrichtung>,
-    },
+    Geschwindigkeit { name: GeschwindigkeitName, wert: u8, fahrtrichtung: Option<Fahrtrichtung> },
     /// Aktueller Stromzustand eines Streckenabschnitts.
     Streckenabschnitt { name: StreckenabschnittName, fließend: bool },
     /// Aktuelle Richtung einer Weiche.
@@ -86,10 +84,7 @@ pub enum Ereignis {
     /// Eine Gerätestatus-Kopie hat sich geändert.
     Status(Status),
     /// Eine laufende Aktion oder ein laufender Plan ist beendet.
-    AusführungBeendet {
-        id: AusführungsId,
-        ergebnis: Result<(), AusführungsFehler>,
-    },
+    AusführungBeendet { id: AusführungsId, ergebnis: Result<(), AusführungsFehler> },
 }
 
 /// Befehle an den Modell-Thread.
@@ -110,27 +105,13 @@ pub enum Befehl {
         antwort: Antwort<Result<Status, String>>,
     },
     /// Einen Streckenabschnitt entfernen.
-    StreckenabschnittEntfernen {
-        name: StreckenabschnittName,
-        antwort: Antwort<Result<(), String>>,
-    },
+    StreckenabschnittEntfernen { name: StreckenabschnittName, antwort: Antwort<Result<(), String>> },
     /// Die Steuerung eines Gleises anpassen oder entfernen.
-    GleisSteuerung {
-        gleis: AnyIdSteuerungSerialisiert,
-        antwort: Antwort<Result<Status, String>>,
-    },
+    GleisSteuerung { gleis: AnyIdSteuerungSerialisiert, antwort: Antwort<Result<Status, String>> },
     /// Eine einzelne Id-basierte Aktion ausführen.
-    AktionAusführen {
-        id: AusführungsId,
-        aktion: AktionMitIds,
-        einstellungen: Einstellungen,
-    },
+    AktionAusführen { id: AusführungsId, aktion: AktionMitIds, einstellungen: Einstellungen },
     /// Einen Id-basierten Plan ausführen.
-    PlanAusführen {
-        id: AusführungsId,
-        plan: PlanMitIds,
-        einstellungen: Einstellungen,
-    },
+    PlanAusführen { id: AusführungsId, plan: PlanMitIds, einstellungen: Einstellungen },
     /// Eine laufende Aktion oder einen laufenden Plan abbrechen.
     Abbrechen(AusführungsId),
 }
@@ -151,7 +132,11 @@ pub enum GeschwindigkeitBefehl {
     /// Fahrtrichtung umdrehen.
     Umdrehen { einstellungen: Einstellungen, antwort: Antwort<Result<(), String>> },
     /// Fahrtrichtung einstellen.
-    Fahrtrichtung { neu: Fahrtrichtung, einstellungen: Einstellungen, antwort: Antwort<Result<(), String>> },
+    Fahrtrichtung {
+        neu: Fahrtrichtung,
+        einstellungen: Einstellungen,
+        antwort: Antwort<Result<(), String>>,
+    },
     /// Gerät aus der Queue entnehmen.
     Entnehmen { antwort: Antwort<Geschwindigkeit> },
 }
@@ -167,7 +152,11 @@ pub enum StreckenabschnittBefehl {
 /// Befehle an einen Geräte-Task einer Weiche.
 pub enum WeicheBefehl<R> {
     /// Richtung schalten.
-    Schalten { richtung: R, schalten_zeit: std::time::Duration, antwort: Antwort<Result<(), String>> },
+    Schalten {
+        richtung: R,
+        schalten_zeit: std::time::Duration,
+        antwort: Antwort<Result<(), String>>,
+    },
     /// Gerät aus der Queue entnehmen.
     Entnehmen { antwort: channel::Receiver<R> },
 }
@@ -197,10 +186,7 @@ pub struct ModellHandle {
 
 impl Debug for ModellHandle {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ModellHandle")
-            .field("offen", &!self.sender.is_closed())
-            .finish()
+        formatter.debug_struct("ModellHandle").field("offen", &!self.sender.is_closed()).finish()
     }
 }
 

@@ -458,15 +458,15 @@ impl Leiter {
 }
 
 /// Einstellen der Fahrgeschwindigkeit und Fahrtrichtung.
-#[derive(Debug, zugkontrolle_macros::Clone)]
+#[derive(Debug)]
 pub struct Geschwindigkeit {
     /// Die Anschlüsse zur Steuerung abhängig von der Leiter-Art.
-    leiter: Arc<Mutex<Leiter>>,
+    leiter: Leiter,
 }
 
 impl Display for Geschwindigkeit {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        Display::fmt(&*self.lock_leiter(), formatter)
+        Display::fmt(&self.leiter, formatter)
     }
 }
 
@@ -474,29 +474,22 @@ impl Geschwindigkeit {
     /// Erstelle eine neue [`Geschwindigkeit`].
     #[must_use]
     pub fn neu(leiter: Leiter) -> Self {
-        Geschwindigkeit { leiter: Arc::new(Mutex::new(leiter)) }
+        Geschwindigkeit { leiter }
     }
 
     /// Die [`LeiterVariante`] der Geschwindigkeit.
     #[must_use]
     pub fn leiter_variante(&self) -> LeiterVariante {
-        match &*self.lock_leiter() {
+        match &self.leiter {
             Leiter::Mittelleiter(_mittelleiter) => LeiterVariante::Mittelleiter,
             Leiter::Zweileiter(_zweileiter) => LeiterVariante::Zweileiter,
         }
     }
 
-    /// Helper-Methode um Zugriff auf die Anschlüsse zu bekommen.
-    ///
-    /// Blockiert solange, bis der Zugriff erhalten wurde.
-    pub(crate) fn lock_leiter(&self) -> MutexGuard<'_, Leiter> {
-        self.leiter.lock()
-    }
-
     /// Wie viele Anschlüsse zum einstellen der Geschwindigkeit wurden konfiguriert?
     #[must_use]
     pub fn ks_länge(&self) -> Option<usize> {
-        self.lock_leiter().ks_länge()
+        self.leiter.ks_länge()
     }
 }
 
@@ -549,13 +542,13 @@ impl Geschwindigkeit {
         pwm_frequenz: NichtNegativ,
         verhältnis_fahrspannung_überspannung: NullBisEins,
     ) -> Result<(), Fehler> {
-        self.lock_leiter().geschwindigkeit(wert, pwm_frequenz, verhältnis_fahrspannung_überspannung)
+        self.leiter.geschwindigkeit(wert, pwm_frequenz, verhältnis_fahrspannung_überspannung)
     }
 
     /// Die aktuell eingestellte Fahrgeschwindigkeit.
     #[must_use]
     pub fn aktuelle_geschwindigkeit(&self) -> u8 {
-        self.lock_leiter().aktuelle_geschwindigkeit()
+        self.leiter.aktuelle_geschwindigkeit()
     }
 
     /// Umdrehen der aktuellen Fahrtrichtung.
@@ -570,45 +563,11 @@ impl Geschwindigkeit {
         stopp_zeit: Duration,
         umdrehen_zeit: Duration,
     ) -> Result<(), Fehler> {
-        self.lock_leiter().umdrehen(
+        self.leiter.umdrehen(
             pwm_frequenz,
             verhältnis_fahrspannung_überspannung,
             stopp_zeit,
             umdrehen_zeit,
-        )
-    }
-
-    /// Erstelle einen neuen Thread zum Umdrehen der aktuellen Fahrtrichtung.
-    pub fn async_umdrehen_allgemein<Nachricht: Send + 'static>(
-        &mut self,
-        pwm_frequenz: NichtNegativ,
-        verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
-        async_aktion: AsyncAktion<
-            Nachricht,
-            impl 'static + FnOnce() -> Nachricht + Clone + Send,
-            impl 'static + FnOnce(Self, Fehler) -> Nachricht + Send,
-        >,
-    ) -> JoinHandle<()> {
-        let AsyncAktion { sender, erzeuge_aktualisieren_nachricht, erzeuge_fehler_nachricht } =
-            async_aktion;
-        let sende_aktualisieren_nachricht =
-            sende_aktualisieren_nachricht!(sender, erzeuge_aktualisieren_nachricht);
-        let async_umdrehen_allgemein_aux = Leiter::async_umdrehen_allgemein_aux;
-        async_ausführen!(
-            sender,
-            erzeuge_aktualisieren_nachricht,
-            |leiter, fehler| erzeuge_fehler_nachricht(Geschwindigkeit { leiter }, fehler),
-            "einer Geschwindigkeit",
-            async_umdrehen_allgemein_aux(
-                self.leiter,
-                pwm_frequenz,
-                verhältnis_fahrspannung_überspannung,
-                stopp_zeit,
-                umdrehen_zeit,
-                sende_aktualisieren_nachricht,
-            )
         )
     }
 
@@ -625,7 +584,7 @@ impl Geschwindigkeit {
         stopp_zeit: Duration,
         umdrehen_zeit: Duration,
     ) -> Result<(), Fehler> {
-        self.lock_leiter().fahrtrichtung(
+        self.leiter.fahrtrichtung(
             neue_fahrtrichtung,
             pwm_frequenz,
             verhältnis_fahrspannung_überspannung,
@@ -634,46 +593,10 @@ impl Geschwindigkeit {
         )
     }
 
-    /// Erstelle einen neuen Thread zum einstellen der aktuellen Fahrtrichtung.
-    pub fn async_fahrtrichtung_allgemein<Nachricht: Send + 'static>(
-        &mut self,
-        neue_fahrtrichtung: Fahrtrichtung,
-        pwm_frequenz: NichtNegativ,
-        verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
-        async_aktion: AsyncAktion<
-            Nachricht,
-            impl 'static + FnOnce() -> Nachricht + Clone + Send,
-            impl 'static + FnOnce(Self, Fehler) -> Nachricht + Send,
-        >,
-    ) -> JoinHandle<()> {
-        let AsyncAktion { sender, erzeuge_aktualisieren_nachricht, erzeuge_fehler_nachricht } =
-            async_aktion;
-        let sende_aktualisieren_nachricht =
-            sende_aktualisieren_nachricht!(sender, erzeuge_aktualisieren_nachricht);
-        let async_fahrtrichtung_allgemein_aux = Leiter::async_fahrtrichtung_allgemein_aux;
-        async_ausführen!(
-            sender,
-            erzeuge_aktualisieren_nachricht,
-            |leiter, fehler| erzeuge_fehler_nachricht(Geschwindigkeit { leiter }, fehler),
-            "einer Geschwindigkeit",
-            async_fahrtrichtung_allgemein_aux(
-                self.leiter,
-                neue_fahrtrichtung,
-                pwm_frequenz,
-                verhältnis_fahrspannung_überspannung,
-                stopp_zeit,
-                umdrehen_zeit,
-                sende_aktualisieren_nachricht,
-            )
-        )
-    }
-
     /// Die aktuell eingestellte Fahrtrichtung, falls bekannt.
     #[must_use]
     pub fn aktuelle_fahrtrichtung(&self) -> Option<Fahrtrichtung> {
-        self.lock_leiter().aktuelle_fahrtrichtung()
+        self.leiter.aktuelle_fahrtrichtung()
     }
 }
 
@@ -696,19 +619,11 @@ impl Display for GeschwindigkeitSerialisiert {
 
 impl Serialisiere<GeschwindigkeitSerialisiert> for Geschwindigkeit {
     fn serialisiere(&self) -> GeschwindigkeitSerialisiert {
-        GeschwindigkeitSerialisiert { leiter: self.lock_leiter().serialisiere() }
+        GeschwindigkeitSerialisiert { leiter: self.leiter.serialisiere() }
     }
 
     fn anschlüsse(self) -> Anschlüsse {
-        match Arc::try_unwrap(self.leiter) {
-            Ok(mutex) => mutex.into_inner().anschlüsse(),
-            Err(_arc) => {
-                // while-Schleife (mit thread::yield bei Err) bis nur noch eine Arc-Referenz besteht
-                // (Ok wird zurückgegeben) wäre möglich, kann aber zur nicht-Terminierung führen
-                // Gebe stattdessen keine Anschlüsse zurück
-                Anschlüsse::default()
-            },
-        }
+        self.leiter.anschlüsse()
     }
 }
 

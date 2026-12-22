@@ -1,12 +1,7 @@
 //! Ein [`Streckenabschnitt`] regelt die Stromzufuhr.
 
-use std::{
-    fmt::{self, Display, Formatter},
-    sync::Arc,
-};
-
-use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
+use std::fmt::{self, Display, Formatter};
 use zugkontrolle_anschluss::{
     Fehler, Lager, OutputAnschluss, OutputSerialisiert,
     de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
@@ -32,7 +27,7 @@ impl Display for Name {
 
 /// Steuerung der Stromzufuhr.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Streckenabschnitt<Anschluss = Arc<Mutex<OutputAnschluss>>> {
+pub struct Streckenabschnitt<Anschluss = OutputAnschluss> {
     /// Die Farbe des Streckenabschnittes.
     farbe: Farbe,
     /// Die Anschlüsse des Streckenabschnittes.
@@ -43,7 +38,7 @@ impl Streckenabschnitt {
     /// Erstelle einen neuen [`Streckenabschnitt`].
     #[must_use]
     pub fn neu(farbe: Farbe, anschluss: OutputAnschluss) -> Self {
-        Streckenabschnitt { farbe, anschluss: Arc::new(Mutex::new(anschluss)) }
+        Streckenabschnitt { farbe, anschluss }
     }
 
     /// Schalte den Strom für einen [`Streckenabschnitt`].
@@ -52,7 +47,7 @@ impl Streckenabschnitt {
     ///
     /// Steuern des [`Anschlusses`](crate::anschluss::Anschluss) schlug fehl.
     pub fn strom(&mut self, fließend: Fließend) -> Result<(), Fehler> {
-        self.lock_anschluss().einstellen(fließend)
+        self.anschluss.einstellen(fließend)
     }
 
     /// Schalte den Strom eines [`Streckenabschnittes`](Streckenabschnitt).
@@ -62,21 +57,20 @@ impl Streckenabschnitt {
     ///
     /// Steuern des [`Anschlusses`](crate::anschluss::Anschluss) schlug fehl.
     pub fn strom_umschalten(&mut self) -> Result<(), Fehler> {
-        self.lock_anschluss().umschalten()
+        self.anschluss.umschalten()
     }
 
     /// Aktuelle Einstellung eines [`Streckenabschnittes`](Streckenabschnitt).
     #[must_use]
     pub fn fließend(&self) -> Fließend {
-        self.lock_anschluss().fließend()
+        self.anschluss.fließend()
     }
 
     /// Erhalte Zugriff auf den [`Anschluss`](crate::anschluss::Anschluss) zur Steuerung des
     /// Streckenabschnittes.
-    ///
-    /// Blockiert, bis der Zugriff erhalten wurde.
-    pub fn lock_anschluss(&self) -> MutexGuard<'_, OutputAnschluss> {
-        self.anschluss.lock()
+    #[must_use]
+    pub fn anschluss(&self) -> &OutputAnschluss {
+        &self.anschluss
     }
 }
 
@@ -129,20 +123,12 @@ impl Serialisiere<StreckenabschnittSerialisiert> for Streckenabschnitt {
     fn serialisiere(&self) -> StreckenabschnittSerialisiert {
         StreckenabschnittSerialisiert {
             farbe: self.farbe,
-            anschluss: self.lock_anschluss().serialisiere(),
+            anschluss: self.anschluss.serialisiere(),
         }
     }
 
     fn anschlüsse(self) -> Anschlüsse {
-        match Arc::try_unwrap(self.anschluss) {
-            Ok(mutex) => mutex.into_inner().anschlüsse(),
-            Err(_arc) => {
-                // while-Schleife (mit thread::yield bei Err) bis nur noch eine Arc-Referenz besteht
-                // (Ok wird zurückgegeben) wäre möglich, kann aber zur nicht-Terminierung führen
-                // Gebe stattdessen keine Anschlüsse zurück
-                Anschlüsse::default()
-            },
-        }
+        self.anschluss.anschlüsse()
     }
 }
 
