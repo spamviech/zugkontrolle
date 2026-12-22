@@ -1,0 +1,21 @@
+{
+  "languages": {
+    "Rust": {},
+  },
+  "lsp": {
+    "rust-analyzer": {
+      "initialization_options": {
+        "imports": {
+          "prefix": "crate",
+        },
+        "check": {
+          "command": "clippy",
+          "targets": ["aarch64-unknown-linux-gnu"],
+        },
+        "cargo": {
+          "features": ["raspi", "zugkontrolle-lizenzen-macros/dummy-licenses"],
+        },
+      },
+    },
+  },
+}
