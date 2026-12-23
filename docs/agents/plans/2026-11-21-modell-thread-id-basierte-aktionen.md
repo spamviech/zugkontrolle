@@ -232,7 +232,7 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
 - [-] **C – Async-Abläufe** (nach B): Geräte-Task-Abläufe gemäß Tabelle als `async fn` (Geschwindigkeit setzen/Umdrehen/Fahrtrichtung, Strom, Weiche schalten, Kontakt warten);
   Aktions-/Plan-Task (`async fn`: Befehl senden + Antwort, verschachtelter Plan, `endlosschleife`, `WartenFür`, Abbruch mit Aktions-Index);
   Status-Ereignisse nach jedem Teilschritt; `AusführungBeendet` am Ende.
-- [ ] **D – GUI-Kopie** (nach B; parallel zu E möglich): `MitSteuerung`-Typen auf Anzeige-Typen umstellen (`Option<WeicheSerialisiert<..>>`, `KontaktAnzeige`, `GeschwindigkeitStatus`, `StreckenabschnittStatus`);
+- [-] **D – GUI-Kopie** (nach B; parallel zu E möglich): `MitSteuerung`-Typen auf Anzeige-Typen umstellen (`Option<WeicheSerialisiert<..>>`, `KontaktAnzeige`, `GeschwindigkeitStatus`, `StreckenabschnittStatus`);
   `MitRichtung`/`MitKontakt` für Anzeige-Typen; `Zustand`/`Gleis<T>` halten Kopie; `Gleise::{streckenabschnitt, geschwindigkeit, ..}`-Zugriffe und `draw` lesen die Kopie;
   `Nachricht::Modell(Ereignis)` aktualisiert die Kopie und löst Neuzeichnen aus.
 - [ ] **E – Lebenszyklus** (nach B; parallel zu D möglich): `Geschwindigkeit/Streckenabschnitt hinzufügen/entfernen`, `anschlüsse_anpassen`/`steuerung_aktualisieren` als Tasks im Modell:

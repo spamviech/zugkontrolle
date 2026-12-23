@@ -142,6 +142,29 @@ pub struct KontaktSerialisiert {
     pub trigger: Trigger,
 }
 
+/// GUI-Kopie einer Kontaktsteuerung samt zuletzt gemeldetem Pegel.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KontaktAnzeige {
+    /// Serialisierte Konfiguration des Kontakts, falls vorhanden.
+    pub kontakt: Option<KontaktSerialisiert>,
+    /// Zuletzt vom Modell gemeldeter Pegel.
+    pub level: Option<Level>,
+}
+
+impl KontaktAnzeige {
+    /// Erzeuge eine Anzeige-Kopie.
+    #[must_use]
+    pub fn neu(kontakt: Option<KontaktSerialisiert>, level: Option<Level>) -> Self {
+        Self { kontakt, level }
+    }
+}
+
+impl MitName for KontaktAnzeige {
+    fn name(&self) -> Option<&str> {
+        self.kontakt.as_ref().map(|kontakt| kontakt.name.0.as_str())
+    }
+}
+
 impl KontaktSerialisiert {
     /// Erstelle einen neuen [`KontaktSerialisiert`].
     #[must_use]
@@ -237,5 +260,11 @@ impl<T: MitKontakt> MitKontakt for Option<T> {
 impl MitKontakt for Kontakt {
     fn aktuelles_level_und_trigger(&self) -> Option<(Option<Level>, Trigger)> {
         Some((self.letztes_level, self.trigger))
+    }
+}
+
+impl MitKontakt for KontaktAnzeige {
+    fn aktuelles_level_und_trigger(&self) -> Option<(Option<Level>, Trigger)> {
+        self.kontakt.as_ref().map(|kontakt| (self.level, kontakt.trigger))
     }
 }

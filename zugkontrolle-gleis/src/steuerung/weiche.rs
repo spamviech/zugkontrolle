@@ -236,3 +236,12 @@ impl<R, T: Clone + MitRichtung<R>, A> MitRichtung<R> for Weiche<T, A> {
         self.richtung().aktuelle_richtung()
     }
 }
+
+impl<R, T, A> MitRichtung<R> for WeicheSerialisiert<T, A>
+where
+    T: MitRichtung<R>,
+{
+    fn aktuelle_richtung(&self) -> Option<R> {
+        self.richtung.aktuelle_richtung()
+    }
+}
