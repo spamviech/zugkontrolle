@@ -12,6 +12,7 @@ use zugkontrolle_gleis::{
     },
     kreuzung::KreuzungUnit,
     kurve::KurveUnit,
+    modell::Ereignis,
     steuerung::{
         aktualisieren::Aktualisieren,
         geschwindigkeit::{GeschwindigkeitSerialisiert, Name as GeschwindigkeitName},
@@ -227,6 +228,8 @@ pub enum Nachricht {
     /// Dummy-Nachricht, damit die [`view`](iced::Application::view)-Methode erneut aufgerufen wird.
     ///
     /// Signalisiert eine Anzeige-relevante Änderung, die nicht durch das GUI ausgelöst wurde.
+    /// Eine Zustandsänderung aus dem Modell-Thread.
+    Modell(Ereignis),
     AsyncAktualisieren {
         /// Soll das Canvas der [`Gleise`](zugkontrolle_gleise::Gleise)-Struktur neu gezeichnet
         /// werden.
@@ -306,6 +309,12 @@ impl From<GleiseNachricht> for Nachricht {
                 Nachricht::GleiseZustandAktualisieren(nachricht)
             },
         }
+    }
+}
+
+impl From<Ereignis> for Nachricht {
+    fn from(ereignis: Ereignis) -> Self {
+        Nachricht::Modell(ereignis)
     }
 }
 

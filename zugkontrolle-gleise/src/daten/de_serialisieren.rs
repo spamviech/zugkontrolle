@@ -567,7 +567,7 @@ impl ZugtypSerialisiert {
 impl Zustand {
     /// Erzeuge eine Serialisierbare Repräsentation.
     pub(crate) fn serialisiere(&self) -> ZustandSerialisiert {
-        let Zustand { zugtyp, geschwindigkeiten, streckenabschnitte, gleise, pläne } = self;
+        let Zustand { zugtyp, geschwindigkeiten, streckenabschnitte, gleise, pläne, .. } = self;
         /// Serialisiere das erste Argument, klone alle folgenden.
         macro_rules! serialisiere_head_clone_tail {
             ($head: ident $(, $tail: ident)* $(,)?) => {
@@ -604,7 +604,7 @@ impl Zustand {
 
     /// Gebe alle im [`Zustand`] verwendeten [`Anschlüsse`] zurück.
     fn anschlüsse_ausgeben(&mut self) -> Anschlüsse {
-        let Zustand { zugtyp: _, geschwindigkeiten, streckenabschnitte, gleise, pläne: _ } = self;
+        let Zustand { zugtyp: _, geschwindigkeiten, streckenabschnitte, gleise, .. } = self;
         let GleiseDaten {
             geraden,
             kurven,
@@ -810,7 +810,41 @@ impl ZustandSerialisiert {
             acc_pläne
         });
 
-        let zustand = Zustand { zugtyp, geschwindigkeiten, streckenabschnitte, gleise, pläne };
+        let geschwindigkeits_status = geschwindigkeiten
+            .iter()
+            .map(|(name, geschwindigkeit)| {
+                let serialisiert = geschwindigkeit.serialisiere();
+                (
+                    name.clone(),
+                    zugkontrolle_gleis::steuerung::status::GeschwindigkeitStatus::neu(
+                        serialisiert,
+                        geschwindigkeit.aktuelle_geschwindigkeit(),
+                        geschwindigkeit.aktuelle_fahrtrichtung(),
+                    ),
+                )
+            })
+            .collect();
+        let streckenabschnitt_status = streckenabschnitte
+            .iter()
+            .map(|(name, (streckenabschnitt, _))| {
+                (
+                    name.clone(),
+                    zugkontrolle_gleis::steuerung::status::StreckenabschnittStatus::neu(
+                        streckenabschnitt.serialisiere(),
+                        streckenabschnitt.fließend(),
+                    ),
+                )
+            })
+            .collect();
+        let zustand = Zustand {
+            zugtyp,
+            geschwindigkeiten,
+            geschwindigkeits_status,
+            streckenabschnitte,
+            streckenabschnitt_status,
+            gleise,
+            pläne,
+        };
         Ok((zustand, laden_fehler))
     }
 }
@@ -979,6 +1013,7 @@ mod test {
     use zugkontrolle_gleis::{
         gerade::GeradeUnit,
         id::AnyId,
+        modell::{Ereignis, Status},
         steuerung::{
             aktualisieren::Aktualisieren,
             geschwindigkeit::{self, GeschwindigkeitSerialisiert, MittelleiterSerialisiert},
@@ -1145,6 +1180,41 @@ mod test {
         serialisiert
             .reserviere(&mut test_lager(), Anschlüsse::default(), sender)
             .expect("Zugtyp gültig")
+    }
+
+    #[test]
+    fn status_ereignis_aktualisiert_kopie() {
+        let _sperre = sperre_pins();
+        let (sender, _empfänger) = channel();
+        let (mut zustand, fehler) = lade(test_zustand(GERADE_ID), &sender);
+        assert!(fehler.is_empty(), "{fehler:?}");
+
+        zustand.modell_status(&Ereignis::Status(Status::Geschwindigkeit {
+            name: geschwindigkeit_name(),
+            wert: 5,
+            fahrtrichtung: None,
+        }));
+        assert_eq!(
+            zustand
+                .geschwindigkeits_status
+                .get(&geschwindigkeit_name())
+                .expect("Geschwindigkeitsstatus vorhanden")
+                .wert,
+            5
+        );
+
+        zustand.modell_status(&Ereignis::Status(Status::Streckenabschnitt {
+            name: streckenabschnitt_name(),
+            fließend: true,
+        }));
+        assert_eq!(
+            zustand
+                .streckenabschnitt_status
+                .get(&streckenabschnitt_name())
+                .expect("Streckenabschnittstatus vorhanden")
+                .fließend,
+            Fließend::Fließend
+        );
     }
 
     #[test]

@@ -35,6 +35,7 @@ use zugkontrolle_gleis::{
     },
     kreuzung::Kreuzung,
     kurve::Kurve,
+    modell::{Ereignis, Status},
     steuerung::{
         aktualisieren::{Aktualisieren, MitSteuerung, SomeAktualisierenSender, Steuerung},
         geschwindigkeit::{self, Geschwindigkeit},
@@ -42,6 +43,7 @@ use zugkontrolle_gleis::{
         plan::{
             self, GeradeWeicheId, HandleIds, KontaktId, LaufzeitIds, Plan, PlanMitIds, Übersetzen,
         },
+        status::{GeschwindigkeitStatus, StreckenabschnittStatus},
         streckenabschnitt::{self, Streckenabschnitt},
     },
     weiche::{
@@ -182,8 +184,12 @@ pub(crate) struct Zustand {
     zugtyp: Zugtyp,
     /// Aktuell bekannte Geschwindigkeiten.
     geschwindigkeiten: GeschwindigkeitMap,
+    /// Kopierter Laufzeitstatus bekannter Geschwindigkeiten.
+    geschwindigkeits_status: HashMap<geschwindigkeit::Name, GeschwindigkeitStatus>,
     /// Aktuell bekannte Streckenabschnitte.
     streckenabschnitte: StreckenabschnittMap,
+    /// Kopierter Laufzeitstatus bekannter Streckenabschnitte.
+    streckenabschnitt_status: HashMap<streckenabschnitt::Name, StreckenabschnittStatus>,
     /// Aktuell bekannte Gleise.
     gleise: GleiseDaten,
     /// Aktuell bekannte Pläne.
@@ -327,9 +333,33 @@ impl Zustand {
         Zustand {
             zugtyp,
             geschwindigkeiten: GeschwindigkeitMap::new(),
+            geschwindigkeits_status: HashMap::new(),
             streckenabschnitte: StreckenabschnittMap::new(),
+            streckenabschnitt_status: HashMap::new(),
             gleise: GleiseDaten::neu(),
             pläne: HashMap::new(),
+        }
+    }
+
+    /// Aktualisiere die GUI-Kopie aus einem Modell-Ereignis.
+    pub(crate) fn modell_status(&mut self, ereignis: &Ereignis) {
+        match ereignis {
+            Ereignis::Status(status) => match status {
+                Status::Geschwindigkeit { name, wert, fahrtrichtung } => {
+                    if let Some(kopie) = self.geschwindigkeits_status.get_mut(name) {
+                        kopie.wert = *wert;
+                        kopie.fahrtrichtung = *fahrtrichtung;
+                    }
+                },
+                Status::Streckenabschnitt { name, fließend } => {
+                    if let Some(kopie) = self.streckenabschnitt_status.get_mut(name) {
+                        kopie.fließend =
+                            if *fließend { Fließend::Fließend } else { Fließend::Gesperrt };
+                    }
+                },
+                Status::Weiche { .. } | Status::Kontakt { .. } => {},
+            },
+            Ereignis::AusführungBeendet { .. } => {},
         }
     }
 
@@ -403,6 +433,12 @@ impl Zustand {
         name: geschwindigkeit::Name,
         geschwindigkeit: Geschwindigkeit,
     ) -> Option<Geschwindigkeit> {
+        let serialisiert = geschwindigkeit.serialisiere();
+        let wert = geschwindigkeit.aktuelle_geschwindigkeit();
+        let fahrtrichtung = geschwindigkeit.aktuelle_fahrtrichtung();
+        let _ = self
+            .geschwindigkeits_status
+            .insert(name.clone(), GeschwindigkeitStatus::neu(serialisiert, wert, fahrtrichtung));
         self.geschwindigkeiten.insert(name, geschwindigkeit)
     }
 
@@ -415,6 +451,7 @@ impl Zustand {
         &mut self,
         name: &geschwindigkeit::Name,
     ) -> Result<Geschwindigkeit, GeschwindigkeitEntferntFehler> {
+        let _ = self.geschwindigkeits_status.remove(name);
         for (_streckenabschnitt, geschwindigkeit) in self.streckenabschnitte.values_mut() {
             if Some(name) == geschwindigkeit.as_ref() {
                 *geschwindigkeit = None;
@@ -466,6 +503,11 @@ impl Zustand {
         streckenabschnitt: Streckenabschnitt,
         geschwindigkeit: Option<geschwindigkeit::Name>,
     ) -> Option<(Streckenabschnitt, Option<geschwindigkeit::Name>)> {
+        let serialisiert = streckenabschnitt.serialisiere();
+        let fließend = streckenabschnitt.fließend();
+        let _ = self
+            .streckenabschnitt_status
+            .insert(name.clone(), StreckenabschnittStatus::neu(serialisiert, fließend));
         self.streckenabschnitte.insert(name, (streckenabschnitt, geschwindigkeit))
     }
 
@@ -479,6 +521,7 @@ impl Zustand {
         name: &streckenabschnitt::Name,
     ) -> Result<(Streckenabschnitt, Option<geschwindigkeit::Name>), StreckenabschnittEntferntFehler>
     {
+        let _ = self.streckenabschnitt_status.remove(name);
         self.gleise.entferne_streckenabschnitt(name);
         self.streckenabschnitte
             .remove(name)

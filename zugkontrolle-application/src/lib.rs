@@ -299,6 +299,9 @@ impl Zugkontrolle {
             Nachricht::GleiseZustandAktualisieren(nachricht) => {
                 self.gleise_zustand_aktualisieren(nachricht);
             },
+            Nachricht::Modell(ereignis) => {
+                self.gleise.modell_ereignis(ereignis);
+            },
             Nachricht::Thema(thema) => self.setze_thema(thema),
             Nachricht::AuswahlFenster(auswahl_zustand) => {
                 self.aktualisiere_auswahlzustand(auswahl_zustand);

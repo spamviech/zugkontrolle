@@ -14,6 +14,7 @@ use iced::{
 use nonempty::NonEmpty;
 use zugkontrolle_argumente::ModusArgument;
 use zugkontrolle_gleis::{
+    modell::Ereignis,
     steuerung::{
         aktualisieren::Aktualisieren,
         geschwindigkeit::{self, Geschwindigkeit},
@@ -126,6 +127,15 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
             modus: ModusDaten::neu(modus),
             sender,
         }
+    }
+
+    /// Verarbeite ein Ereignis aus dem Modell-Thread und erzwinge nötiges Neuzeichnen.
+    pub fn modell_ereignis(&mut self, ereignis: Ereignis) {
+        match &ereignis {
+            Ereignis::Status(_) => self.zustand.modell_status(&ereignis),
+            Ereignis::AusführungBeendet { .. } => {},
+        }
+        self.erzwinge_neuzeichnen();
     }
 
     /// Erzwinge ein neuzeichnen des Canvas.
