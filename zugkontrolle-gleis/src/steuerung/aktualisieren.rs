@@ -7,7 +7,7 @@ use crate::{
     gerade, kreuzung, kurve,
     steuerung::{
         self,
-        kontakt::{Kontakt, KontaktSerialisiert},
+        kontakt::{KontaktAnzeige, KontaktSerialisiert},
     },
     weiche,
 };
@@ -125,6 +125,12 @@ pub trait MitSteuerung {
     /// Erzeuge eine Referenz auf die Steuerung, ohne die Möglichkeit sie zu verändern.
     fn steuerung(&self) -> &Self::Steuerung;
 
+    /// Konvertiere eine serialisierte Steuerung in die GUI-Kopie.
+    fn kopie_von_serialisiert(serialisiert: &Self::Serialisiert) -> Self::Steuerung;
+
+    /// Serialisiere die GUI-Kopie.
+    fn serialisiere_kopie(steuerung: &Self::Steuerung) -> Self::Serialisiert;
+
     /// Erzeuge eine [Steuerung]-Struktur, die bei [`Veränderung`](AsMut::as_mut)
     /// eine [`Aktualisieren`]-Nachricht erzeugt.
     fn steuerung_mut(
@@ -147,6 +153,14 @@ macro_rules! impl_mit_steuerung {
                 &self.$ident
             }
 
+            fn kopie_von_serialisiert(serialisiert: &Self::Serialisiert) -> Self::Steuerung {
+                serialisiert.clone()
+            }
+
+            fn serialisiere_kopie(steuerung: &Self::Steuerung) -> Self::Serialisiert {
+                steuerung.clone()
+            }
+
             fn steuerung_mut(
                 & mut self,
                 sender: impl 'static + AktualisierenSender,
@@ -166,23 +180,112 @@ type OptionWeicheSerialisiert<Richtung, AnschlüsseSerialisiert> =
 /// Spezialisierung von [`impl_mit_steuerung`] für Weichen.
 macro_rules! impl_mit_steuerung_weiche {
     ($($pfad: ident)::*, $type: ident $(,)?) => {
-        impl_mit_steuerung! {
-            $($pfad::)* $type,
-            OptionWeiche<$($pfad ::)* Richtung, $($pfad ::)* RichtungAnschlüsse>,
-            OptionWeicheSerialisiert<$($pfad ::)* Richtung, $($pfad ::)* RichtungAnschlüsseSerialisiert>,
-            steuerung,
+        impl MitSteuerung for $($pfad::)* $type {
+            type SelfUnit = $($pfad::)* $type <()>;
+            type Steuerung = OptionWeicheSerialisiert<$($pfad ::)* Richtung, $($pfad ::)* RichtungAnschlüsseSerialisiert>;
+            type Serialisiert = OptionWeicheSerialisiert<$($pfad ::)* Richtung, $($pfad ::)* RichtungAnschlüsseSerialisiert>;
+
+            fn steuerung(&self) -> &Self::Steuerung {
+                &self.steuerung
+            }
+
+            fn kopie_von_serialisiert(serialisiert: &Self::Serialisiert) -> Self::Steuerung {
+                serialisiert.clone()
+            }
+
+            fn serialisiere_kopie(steuerung: &Self::Steuerung) -> Self::Serialisiert {
+                steuerung.clone()
+            }
+
+            fn steuerung_mut(
+                &mut self,
+                sender: impl 'static + AktualisierenSender,
+            ) -> Steuerung<&mut Self::Steuerung> {
+                Steuerung::neu(&mut self.steuerung, sender)
+            }
         }
     }
 }
 
-impl_mit_steuerung! {gerade::Gerade, Option<Kontakt>, Option<KontaktSerialisiert>, kontakt}
-impl_mit_steuerung! {kurve::Kurve, Option<Kontakt>, Option<KontaktSerialisiert>, kontakt}
+impl MitSteuerung for gerade::Gerade {
+    type SelfUnit = gerade::Gerade<()>;
+    type Steuerung = Option<KontaktAnzeige>;
+    type Serialisiert = Option<KontaktSerialisiert>;
+
+    fn steuerung(&self) -> &Self::Steuerung {
+        &self.kontakt
+    }
+
+    fn kopie_von_serialisiert(serialisiert: &Self::Serialisiert) -> Self::Steuerung {
+        serialisiert.as_ref().map(|kontakt| KontaktAnzeige::neu(Some(kontakt.clone()), None))
+    }
+
+    fn serialisiere_kopie(steuerung: &Self::Steuerung) -> Self::Serialisiert {
+        steuerung.as_ref().and_then(|kontakt| kontakt.kontakt.clone())
+    }
+
+    fn steuerung_mut(
+        &mut self,
+        sender: impl 'static + AktualisierenSender,
+    ) -> Steuerung<&mut Self::Steuerung> {
+        Steuerung::neu(&mut self.kontakt, sender)
+    }
+}
+
+impl MitSteuerung for kurve::Kurve {
+    type SelfUnit = kurve::Kurve<()>;
+    type Steuerung = Option<KontaktAnzeige>;
+    type Serialisiert = Option<KontaktSerialisiert>;
+
+    fn steuerung(&self) -> &Self::Steuerung {
+        &self.kontakt
+    }
+
+    fn kopie_von_serialisiert(serialisiert: &Self::Serialisiert) -> Self::Steuerung {
+        serialisiert.as_ref().map(|kontakt| KontaktAnzeige::neu(Some(kontakt.clone()), None))
+    }
+
+    fn serialisiere_kopie(steuerung: &Self::Steuerung) -> Self::Serialisiert {
+        steuerung.as_ref().and_then(|kontakt| kontakt.kontakt.clone())
+    }
+
+    fn steuerung_mut(
+        &mut self,
+        sender: impl 'static + AktualisierenSender,
+    ) -> Steuerung<&mut Self::Steuerung> {
+        Steuerung::neu(&mut self.kontakt, sender)
+    }
+}
 impl_mit_steuerung_weiche! {weiche::gerade, Weiche}
-impl_mit_steuerung! {
-    weiche::dreiwege::DreiwegeWeiche,
-    OptionWeiche<weiche::dreiwege::RichtungInformation, weiche::dreiwege::RichtungAnschlüsse>,
-    OptionWeicheSerialisiert<weiche::dreiwege::RichtungInformation, weiche::dreiwege::RichtungAnschlüsseSerialisiert>,
-    steuerung,
+impl MitSteuerung for weiche::dreiwege::DreiwegeWeiche {
+    type SelfUnit = weiche::dreiwege::DreiwegeWeiche<()>;
+    type Steuerung = OptionWeicheSerialisiert<
+        weiche::dreiwege::RichtungInformation,
+        weiche::dreiwege::RichtungAnschlüsseSerialisiert,
+    >;
+    type Serialisiert = OptionWeicheSerialisiert<
+        weiche::dreiwege::RichtungInformation,
+        weiche::dreiwege::RichtungAnschlüsseSerialisiert,
+    >;
+
+    fn steuerung(&self) -> &Self::Steuerung {
+        &self.steuerung
+    }
+
+    fn kopie_von_serialisiert(serialisiert: &Self::Serialisiert) -> Self::Steuerung {
+        serialisiert.clone()
+    }
+
+    fn serialisiere_kopie(steuerung: &Self::Steuerung) -> Self::Serialisiert {
+        steuerung.clone()
+    }
+
+    fn steuerung_mut(
+        &mut self,
+        sender: impl 'static + AktualisierenSender,
+    ) -> Steuerung<&mut Self::Steuerung> {
+        Steuerung::neu(&mut self.steuerung, sender)
+    }
 }
 impl_mit_steuerung_weiche! {weiche::kurve, KurvenWeiche}
 impl_mit_steuerung_weiche! {weiche::s_kurve, SKurvenWeiche}

@@ -28,11 +28,14 @@ use zugkontrolle_typen::{
 pub use crate::weiche::gerade::{Richtung, RichtungAnschlüsse, RichtungAnschlüsseSerialisiert};
 use crate::{
     gerade, kurve,
-    steuerung::{self, weiche::MitRichtung},
+    steuerung::{
+        self,
+        weiche::{MitRichtung, WeicheSerialisiert},
+    },
 };
 
-/// Die Steuerung einer [`Kreuzung`].
-type Steuerung = steuerung::weiche::Weiche<Richtung, RichtungAnschlüsse>;
+/// Die GUI-Kopie einer [`Kreuzung`].
+type Steuerung = WeicheSerialisiert<Richtung, RichtungAnschlüsseSerialisiert>;
 /// Serialisierbare Darstellung der Steuerung einer [`Kreuzung`].
 type AnschlüsseSerialisiert =
     steuerung::weiche::WeicheSerialisiert<Richtung, RichtungAnschlüsseSerialisiert>;

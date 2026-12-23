@@ -2,9 +2,16 @@
 
 use zugkontrolle_anschluss::polarität::Fließend;
 
+use zugkontrolle_anschluss::level::Level;
+
 use super::{
-    geschwindigkeit::{Fahrtrichtung, GeschwindigkeitSerialisiert},
+    geschwindigkeit::{
+        Fahrtrichtung, GeschwindigkeitSerialisiert, LeiterSerialisiert, MittelleiterSerialisiert,
+        ZweileiterSerialisiert,
+    },
+    kontakt::KontaktSerialisiert,
     streckenabschnitt::StreckenabschnittSerialisiert,
+    weiche::Name as WeicheName,
 };
 
 /// GUI-Kopie einer Geschwindigkeit samt Laufzeitstatus.
@@ -28,6 +35,23 @@ impl GeschwindigkeitStatus {
     ) -> Self {
         Self { serialisiert, wert, fahrtrichtung }
     }
+
+    /// Wie viele Anschlüsse mit konstanter Spannung steuern diese Geschwindigkeit?
+    #[must_use]
+    pub fn ks_länge(&self) -> Option<usize> {
+        match &self.serialisiert.leiter {
+            LeiterSerialisiert::Mittelleiter(MittelleiterSerialisiert::KonstanteSpannung {
+                geschwindigkeit,
+                umdrehen: _,
+            })
+            | LeiterSerialisiert::Zweileiter(ZweileiterSerialisiert::KonstanteSpannung {
+                geschwindigkeit,
+                fahrtrichtung: _,
+            }) => Some(geschwindigkeit.len()),
+            LeiterSerialisiert::Mittelleiter(MittelleiterSerialisiert::Pwm { .. })
+            | LeiterSerialisiert::Zweileiter(ZweileiterSerialisiert::Pwm { .. }) => None,
+        }
+    }
 }
 
 /// GUI-Kopie eines Streckenabschnitts samt Laufzeitstatus.
@@ -37,6 +61,24 @@ pub struct StreckenabschnittStatus {
     pub serialisiert: StreckenabschnittSerialisiert,
     /// Zuletzt vom Modell gemeldeter Stromzustand.
     pub fließend: Fließend,
+}
+
+/// GUI-Kopie einer Weiche samt Laufzeitstatus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeicheStatus {
+    /// Name der Weiche.
+    pub name: WeicheName,
+    /// Aktuelle Richtung als Anzeigename.
+    pub richtung: String,
+}
+
+/// GUI-Kopie eines Kontakts samt Laufzeitstatus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KontaktStatus {
+    /// Serialisierte Kontaktdaten.
+    pub serialisiert: KontaktSerialisiert,
+    /// Zuletzt gemeldeter Pegel.
+    pub level: Option<Level>,
 }
 
 impl StreckenabschnittStatus {

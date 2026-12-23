@@ -21,12 +21,12 @@ use zugkontrolle_typen::{
     winkel::{self, Winkel},
 };
 
-use crate::steuerung::kontakt::{Kontakt, KontaktSerialisiert, MitKontakt};
+use crate::steuerung::kontakt::{KontaktAnzeige, KontaktSerialisiert, MitKontakt};
 
 /// Definition einer Gerade.
 #[alias_serialisiert_unit(KontaktSerialisiert)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Gerade<Anschluss = Option<Kontakt>> {
+pub struct Gerade<Anschluss = Option<KontaktAnzeige>> {
     /// Die Länge der Gerade auf dem [`Canvas`](iced::widget::canvas::Canvas).
     pub länge: Skalar,
     /// Eine allgemeine Beschreibung der Kreuzung, z.B. die Produktnummer.

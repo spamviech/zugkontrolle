@@ -25,8 +25,8 @@ use crate::{
     steuerung::weiche::{MitRichtung, Steuerung, Weiche, WeicheSerialisiert},
 };
 
-/// Die Steuerung einer [`DreiwegeWeiche`].
-type Anschlüsse = Weiche<RichtungInformation, RichtungAnschlüsse>;
+/// Die GUI-Kopie einer [`DreiwegeWeiche`].
+type Anschlüsse = WeicheSerialisiert<RichtungInformation, RichtungAnschlüsseSerialisiert>;
 /// Serialisierbare Darstellung der Steuerung einer [`DreiwegeWeiche`].
 type AnschlüsseSerialisiert =
     WeicheSerialisiert<RichtungInformation, RichtungAnschlüsseSerialisiert>;

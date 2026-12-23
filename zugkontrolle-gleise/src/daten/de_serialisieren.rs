@@ -842,6 +842,8 @@ impl ZustandSerialisiert {
             geschwindigkeits_status,
             streckenabschnitte,
             streckenabschnitt_status,
+            weichen_status: HashMap::new(),
+            kontakt_status: HashMap::new(),
             gleise,
             pläne,
         };

@@ -32,10 +32,11 @@ use zugkontrolle_anschluss::{OutputSerialisiert, pin::pwm, polarität::Polaritä
 use zugkontrolle_argumente::I2cSettings;
 use zugkontrolle_gleis::steuerung::{
     geschwindigkeit::{
-        Fahrtrichtung, Geschwindigkeit, GeschwindigkeitSerialisiert, LeiterSerialisiert,
-        LeiterVariante, MittelleiterSerialisiert, Name, ZweileiterSerialisiert,
+        Fahrtrichtung, GeschwindigkeitSerialisiert, LeiterSerialisiert, LeiterVariante,
+        MittelleiterSerialisiert, Name, ZweileiterSerialisiert,
     },
     plan::AktionGeschwindigkeit,
+    status::GeschwindigkeitStatus,
 };
 use zugkontrolle_util::unicase_ord::UniCaseOrd;
 
@@ -72,22 +73,22 @@ impl<M, Thema, R> Debug for Anzeige<'_, M, Thema, R> {
     }
 }
 
-impl<'t, Thema, R> Anzeige<'t, AktionGeschwindigkeit, Thema, R>
+impl<'t, Thema, R> Anzeige<'t, AktionGeschwindigkeit<Name>, Thema, R>
 where
     R: 't + text_core::Renderer,
     Thema: 't + button::Catalog + radio::Catalog + slider::Catalog + text::Catalog,
 {
     /// Erstelle eine neue [Anzeige] für einen [`Leiter`].
     #[must_use]
-    pub fn neu<'s>(name: &'s Name, geschwindigkeit: &'s Geschwindigkeit) -> Self {
-        let aktuelle_geschwindigkeit = geschwindigkeit.aktuelle_geschwindigkeit();
-        let aktuelle_fahrtrichtung = geschwindigkeit.aktuelle_fahrtrichtung();
+    pub fn neu<'s>(name: &'s Name, status: &'s GeschwindigkeitStatus) -> Self {
+        let aktuelle_geschwindigkeit = status.wert;
+        let aktuelle_fahrtrichtung = status.fahrtrichtung;
         let mut column = Column::new().spacing(1).push(Text::new(name.0.clone()));
 
-        let zeige_fahrtrichtung = Self::zeige_fahrtrichtung(geschwindigkeit);
+        let zeige_fahrtrichtung = Self::zeige_fahrtrichtung(name, status);
 
         column = column.push({
-            let max = if let Some(länge) = geschwindigkeit.ks_länge() {
+            let max = if let Some(länge) = status.ks_länge() {
                 u8::try_from(länge).unwrap_or_else(|_else| {
                     error!(
                         "Zu viele Anschlüsse mit Konstanter Spannung bei einer Geschwindigkeit: \
@@ -98,9 +99,9 @@ where
             } else {
                 u8::MAX
             };
-            let geschwindigkeit_clone2 = geschwindigkeit.clone();
+            let geschwindigkeit_name = name.clone();
             let setzte_geschwindigkeit = move |wert| AktionGeschwindigkeit::Geschwindigkeit {
-                geschwindigkeit: geschwindigkeit_clone2.clone(),
+                geschwindigkeit: geschwindigkeit_name.clone(),
                 wert,
             };
             Slider::new(0..=max, aktuelle_geschwindigkeit, setzte_geschwindigkeit)
@@ -113,15 +114,19 @@ where
 
     /// Erstelle [`Widget`](iced_core::Widget)s zur Steuerung der Fahrtrichtung.
     fn zeige_fahrtrichtung(
-        geschwindigkeit: &Geschwindigkeit,
-    ) -> Box<dyn FnOnce(Option<Fahrtrichtung>) -> Element<'t, AktionGeschwindigkeit, Thema, R>>
+        name: &Name,
+        status: &GeschwindigkeitStatus,
+    ) -> Box<dyn FnOnce(Option<Fahrtrichtung>) -> Element<'t, AktionGeschwindigkeit<Name>, Thema, R>>
     {
-        let geschwindigkeit_clone = geschwindigkeit.clone();
-        match geschwindigkeit.leiter_variante() {
+        let geschwindigkeit_name = name.clone();
+        match match &status.serialisiert.leiter {
+            LeiterSerialisiert::Mittelleiter(_) => LeiterVariante::Mittelleiter,
+            LeiterSerialisiert::Zweileiter(_) => LeiterVariante::Zweileiter,
+        } {
             LeiterVariante::Mittelleiter => Box::new(|_none| {
                 Button::new(Text::new("Umdrehen"))
                     .on_press(AktionGeschwindigkeit::Umdrehen {
-                        geschwindigkeit: geschwindigkeit_clone,
+                        geschwindigkeit: geschwindigkeit_name.clone(),
                     })
                     .into()
             }),
@@ -133,7 +138,7 @@ where
                             fahrtrichtung,
                             Some(*aktuell),
                             move |gewählte_fahrtrichtung| AktionGeschwindigkeit::Fahrtrichtung {
-                                geschwindigkeit: geschwindigkeit_clone,
+                                geschwindigkeit: geschwindigkeit_name.clone(),
                                 fahrtrichtung: gewählte_fahrtrichtung,
                             },
                         )
@@ -153,8 +158,8 @@ where
     }
 }
 
-impl<'t, Thema, R> From<Anzeige<'t, AktionGeschwindigkeit, Thema, R>>
-    for Element<'t, AktionGeschwindigkeit, Thema, R>
+impl<'t, Thema, R> From<Anzeige<'t, AktionGeschwindigkeit<Name>, Thema, R>>
+    for Element<'t, AktionGeschwindigkeit<Name>, Thema, R>
 where
     R: 't + Renderer,
 {

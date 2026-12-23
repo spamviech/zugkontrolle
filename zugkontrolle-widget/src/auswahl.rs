@@ -182,7 +182,7 @@ impl AuswahlZustand {
             AuswahlZustand::Geschwindigkeit(startwert) => {
                 let geschwindigkeiten =
                     gleise.aus_allen_geschwindigkeiten(|name, geschwindigkeit| {
-                        (name.clone(), geschwindigkeit.serialisiere())
+                        (name.clone(), geschwindigkeit.serialisiert.clone())
                     });
                 let leiter_variante = gleise.zugtyp().leiter;
                 Element::from(geschwindigkeit::Auswahl::neu(

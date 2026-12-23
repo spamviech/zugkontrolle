@@ -19,6 +19,7 @@ use zugkontrolle_gleis::{
         aktualisieren::Aktualisieren,
         geschwindigkeit::{self, Geschwindigkeit},
         plan::{self, Plan},
+        status::{GeschwindigkeitStatus, StreckenabschnittStatus},
         streckenabschnitt::{self, Streckenabschnitt},
     },
     zugtyp::Zugtyp,
@@ -254,10 +255,8 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn streckenabschnitt<'s>(
         &'s self,
         name: &streckenabschnitt::Name,
-    ) -> Result<&'s Streckenabschnitt, StreckenabschnittEntferntFehler> {
-        self.zustand
-            .streckenabschnitt(name)
-            .map(|(streckenabschnitt, _steuerung)| streckenabschnitt)
+    ) -> Result<&'s StreckenabschnittStatus, StreckenabschnittEntferntFehler> {
+        self.zustand.streckenabschnitt_status(name)
     }
 
     /// Erhalte eine veränderliche Referenz auf einen Streckenabschnitt (falls vorhanden).
@@ -293,15 +292,15 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     /// Alle aktuell bekannten Streckenabschnitte.
     pub fn aus_allen_streckenabschnitten<T, C>(
         &self,
-        funktion: impl for<'s> Fn(&'s streckenabschnitt::Name, &'s Streckenabschnitt) -> T,
+        funktion: impl for<'s> Fn(&'s streckenabschnitt::Name, &'s StreckenabschnittStatus) -> T,
     ) -> C
     where
         C: FromIterator<T>,
     {
         self.zustand
-            .streckenabschnitte()
+            .streckenabschnitt_status_map()
             .iter()
-            .map(|(name, (streckenabschnitt, _geschwindigkeit))| funktion(name, streckenabschnitt))
+            .map(|(name, status)| funktion(name, status))
             .collect()
     }
 
@@ -324,8 +323,8 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn geschwindigkeit<'s>(
         &'s self,
         name: &geschwindigkeit::Name,
-    ) -> Result<&'s Geschwindigkeit, GeschwindigkeitEntferntFehler> {
-        self.zustand.geschwindigkeit(name)
+    ) -> Result<&'s GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
+        self.zustand.geschwindigkeit_status(name)
     }
 
     /// Erhalte eine veränderliche Referenz auf einen Streckenabschnitt (falls vorhanden).
@@ -357,26 +356,26 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     /// Alle aktuell bekannten Geschwindigkeiten.
     pub fn mit_allen_geschwindigkeiten(
         &self,
-        mut funktion: impl FnMut(&geschwindigkeit::Name, &Geschwindigkeit),
+        mut funktion: impl FnMut(&geschwindigkeit::Name, &GeschwindigkeitStatus),
     ) {
         self.zustand
-            .geschwindigkeiten()
+            .geschwindigkeits_status()
             .iter()
-            .for_each(|(name, geschwindigkeit)| funktion(name, geschwindigkeit));
+            .for_each(|(name, status)| funktion(name, status));
     }
 
     /// Alle aktuell bekannten Geschwindigkeiten.
     pub fn aus_allen_geschwindigkeiten<T, C>(
         &self,
-        mut funktion: impl FnMut(&geschwindigkeit::Name, &Geschwindigkeit) -> T,
+        mut funktion: impl FnMut(&geschwindigkeit::Name, &GeschwindigkeitStatus) -> T,
     ) -> C
     where
         C: FromIterator<T>,
     {
         self.zustand
-            .geschwindigkeiten()
+            .geschwindigkeits_status()
             .iter()
-            .map(|(name, geschwindigkeit)| funktion(name, geschwindigkeit))
+            .map(|(name, status)| funktion(name, status))
             .collect()
     }
 

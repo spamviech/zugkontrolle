@@ -26,8 +26,8 @@ use crate::{
     weiche::orientierung::Orientierung,
 };
 
-/// Steuerung einer [`KurvenWeiche`].
-type Steuerung = steuerung::weiche::Weiche<Richtung, RichtungAnschlüsse>;
+/// GUI-Kopie einer [`KurvenWeiche`].
+type Steuerung = AnschlüsseSerialisiert;
 /// Serialisierbare Darstellung der Steuerung einer [`KurvenWeiche`].
 type AnschlüsseSerialisiert =
     steuerung::weiche::WeicheSerialisiert<Richtung, RichtungAnschlüsseSerialisiert>;

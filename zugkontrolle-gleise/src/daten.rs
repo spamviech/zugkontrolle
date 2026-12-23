@@ -43,7 +43,7 @@ use zugkontrolle_gleis::{
         plan::{
             self, GeradeWeicheId, HandleIds, KontaktId, LaufzeitIds, Plan, PlanMitIds, Übersetzen,
         },
-        status::{GeschwindigkeitStatus, StreckenabschnittStatus},
+        status::{GeschwindigkeitStatus, KontaktStatus, StreckenabschnittStatus, WeicheStatus},
         streckenabschnitt::{self, Streckenabschnitt},
     },
     weiche::{
@@ -106,41 +106,36 @@ erzeuge_any_enum! {
 impl<T> Serialisiere<GleisSerialisiert<T>> for Gleis<T>
 where
     T: MitSteuerung,
-    <T as MitSteuerung>::Steuerung: Serialisiere<<T as MitSteuerung>::Serialisiert>,
 {
     fn serialisiere(&self) -> GleisSerialisiert<T> {
         GleisSerialisiert {
             definition: self.definition.repräsentation(),
             position: self.position.clone(),
-            steuerung: self.steuerung.serialisiere(),
+            steuerung: T::serialisiere_kopie(&self.steuerung),
             streckenabschnitt: self.streckenabschnitt.clone(),
         }
     }
 
     fn anschlüsse(self) -> Anschlüsse {
-        self.steuerung.anschlüsse()
+        Anschlüsse::default()
     }
 }
 
 impl<T> Reserviere<Gleis<T>> for GleisSerialisiert<T>
 where
     T: 'static + MitSteuerung,
-    <T as MitSteuerung>::Serialisiert: Reserviere<<T as MitSteuerung>::Steuerung, RefArg = ()>,
 {
-    type MoveArg =
-        <<T as MitSteuerung>::Serialisiert as Reserviere<<T as MitSteuerung>::Steuerung>>::MoveArg;
-    type MutRefArg = <<T as MitSteuerung>::Serialisiert as Reserviere<
-        <T as MitSteuerung>::Steuerung,
-    >>::MutRefArg;
+    type MoveArg = ();
+    type MutRefArg = ();
     type RefArg = HashMap<zugkontrolle_id::Repräsentation, DefinitionId<T>>;
 
     fn reserviere(
         self,
         lager: &mut Lager,
         anschlüsse: Anschlüsse,
-        move_arg: Self::MoveArg,
+        _move_arg: Self::MoveArg,
         ref_arg: &Self::RefArg,
-        mut_ref_arg: &mut Self::MutRefArg,
+        _mut_ref_arg: &mut Self::MutRefArg,
     ) -> Ergebnis<Gleis<T>> {
         let GleisSerialisiert {
             definition,
@@ -158,20 +153,18 @@ where
                 anschlüsse,
             };
         };
-        steuerung_serialisiert
-            .reserviere(lager, anschlüsse, move_arg, &(), mut_ref_arg)
-            .konvertiere(|steuerung| Gleis {
-                definition: id.clone(),
-                position,
-                steuerung,
-                streckenabschnitt,
-            })
+        let steuerung = T::kopie_von_serialisiert(&steuerung_serialisiert);
+        Ergebnis::Wert {
+            anschluss: Gleis { definition: id.clone(), position, steuerung, streckenabschnitt },
+            anschlüsse,
+        }
     }
 }
 
 /// Streckenabschnitte und ihre Namen.
 pub(crate) type StreckenabschnittMap =
     HashMap<streckenabschnitt::Name, (Streckenabschnitt, Option<geschwindigkeit::Name>)>;
+type StreckenabschnittStatusMap = HashMap<streckenabschnitt::Name, StreckenabschnittStatus>;
 /// Geschwindigkeiten und ihre Namen.
 type GeschwindigkeitMap = HashMap<geschwindigkeit::Name, Geschwindigkeit>;
 
@@ -190,6 +183,10 @@ pub(crate) struct Zustand {
     streckenabschnitte: StreckenabschnittMap,
     /// Kopierter Laufzeitstatus bekannter Streckenabschnitte.
     streckenabschnitt_status: HashMap<streckenabschnitt::Name, StreckenabschnittStatus>,
+    /// Kopierter Laufzeitstatus bekannter Weichen.
+    weichen_status: HashMap<String, WeicheStatus>,
+    /// Kopierter Laufzeitstatus bekannter Kontakte.
+    kontakt_status: HashMap<String, KontaktStatus>,
     /// Aktuell bekannte Gleise.
     gleise: GleiseDaten,
     /// Aktuell bekannte Pläne.
@@ -336,6 +333,8 @@ impl Zustand {
             geschwindigkeits_status: HashMap::new(),
             streckenabschnitte: StreckenabschnittMap::new(),
             streckenabschnitt_status: HashMap::new(),
+            weichen_status: HashMap::new(),
+            kontakt_status: HashMap::new(),
             gleise: GleiseDaten::neu(),
             pläne: HashMap::new(),
         }
@@ -357,7 +356,18 @@ impl Zustand {
                             if *fließend { Fließend::Fließend } else { Fließend::Gesperrt };
                     }
                 },
-                Status::Weiche { .. } | Status::Kontakt { .. } => {},
+                Status::Weiche { name, richtung } => {
+                    let status = WeicheStatus {
+                        name: zugkontrolle_gleis::steuerung::weiche::Name(name.clone()),
+                        richtung: richtung.clone(),
+                    };
+                    let _ = self.weichen_status.insert(name.clone(), status);
+                },
+                Status::Kontakt { name, level } => {
+                    if let Some(kopie) = self.kontakt_status.get_mut(name) {
+                        kopie.level = Some(*level);
+                    }
+                },
             },
             Ereignis::AusführungBeendet { .. } => {},
         }
@@ -404,6 +414,23 @@ impl Zustand {
     /// Erhalte die aktuell bekannten [Geschwindigkeiten](Geschwindigkeit).
     pub(crate) fn geschwindigkeiten(&self) -> &GeschwindigkeitMap {
         &self.geschwindigkeiten
+    }
+
+    /// Erhalte die GUI-Kopien aller Geschwindigkeiten.
+    pub(crate) fn geschwindigkeits_status(
+        &self,
+    ) -> &HashMap<geschwindigkeit::Name, GeschwindigkeitStatus> {
+        &self.geschwindigkeits_status
+    }
+
+    /// Erhalte die GUI-Kopie einer Geschwindigkeit.
+    pub(crate) fn geschwindigkeit_status(
+        &self,
+        name: &geschwindigkeit::Name,
+    ) -> Result<&GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
+        self.geschwindigkeits_status
+            .get(name)
+            .ok_or_else(|| GeschwindigkeitEntferntFehler(name.clone()))
     }
 
     /// Erhalte eine Referenz der [Geschwindigkeit] mit Name `name`.
@@ -465,6 +492,23 @@ impl Zustand {
     /// Erhalte die aktuell bekannten [Streckenabschnitte](Streckenabschnitt).
     pub(crate) fn streckenabschnitte(&self) -> &StreckenabschnittMap {
         &self.streckenabschnitte
+    }
+
+    /// Erhalte die GUI-Kopien aller Streckenabschnitte.
+    pub(crate) fn streckenabschnitt_status_map(
+        &self,
+    ) -> &HashMap<streckenabschnitt::Name, StreckenabschnittStatus> {
+        &self.streckenabschnitt_status
+    }
+
+    /// Erhalte die GUI-Kopie eines Streckenabschnitts.
+    pub(crate) fn streckenabschnitt_status(
+        &self,
+        name: &streckenabschnitt::Name,
+    ) -> Result<&StreckenabschnittStatus, StreckenabschnittEntferntFehler> {
+        self.streckenabschnitt_status
+            .get(name)
+            .ok_or_else(|| StreckenabschnittEntferntFehler(name.clone()))
     }
 
     /// Erhalte eine Referenz des [Streckenabschnittes](Streckenabschnitt)
@@ -626,7 +670,7 @@ impl Zustand {
         self.gleise.darstellen_aller_gleise(
             frame,
             &self.zugtyp,
-            &self.streckenabschnitte,
+            &self.streckenabschnitt_status,
             transparent_hintergrund,
             ist_gehalten,
             farbe,
@@ -1484,7 +1528,7 @@ impl GleiseDaten {
         &self,
         frame: &mut Frame<'_>,
         zugtyp: &Zugtyp,
-        streckenabschnitte: &StreckenabschnittMap,
+        streckenabschnitte: &StreckenabschnittStatusMap,
         transparent_hintergrund: impl Fn(AnyId, Fließend) -> Transparenz,
     ) {
         /// Färbe den Hintergrund des zur `$gleis_id` gehörenden Gleises.
@@ -1509,9 +1553,7 @@ impl GleiseDaten {
                     .streckenabschnitt
                     .as_ref()
                     .and_then(|name| streckenabschnitte.get(name))
-                    .map(|(streckenabschnitt, _geschwindigkeit)| {
-                        (streckenabschnitt.farbe(), streckenabschnitt.fließend())
-                    });
+                    .map(|status| (status.serialisiert.farbe(), status.fließend));
                 frame.with_save(|frame| {
                     bewege_an_position(frame, $position);
                     // Färbe Hintergrund.
@@ -1701,7 +1743,7 @@ impl GleiseDaten {
         &self,
         frame: &mut Frame<'_>,
         zugtyp: &Zugtyp,
-        streckenabschnitte: &StreckenabschnittMap,
+        streckenabschnitte: &StreckenabschnittStatusMap,
         transparent_hintergrund: impl Fn(AnyId, Fließend) -> Transparenz,
         ist_gehalten: impl Fn(AnyId) -> bool,
         farbe: Farbe,

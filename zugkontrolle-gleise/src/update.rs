@@ -98,7 +98,7 @@ where
         }),
         Weiche(_id, steuerung) => steuerung.as_ref().map(|steuerung| {
             use weiche::gerade::Richtung::{Gerade, Kurve};
-            let richtung = match steuerung.richtung() {
+            let richtung = match steuerung.richtung.clone() {
                 Gerade => Kurve,
                 Kurve => Gerade,
             };
@@ -109,7 +109,7 @@ where
         }),
         KurvenWeiche(_id, steuerung) => steuerung.as_ref().map(|steuerung| {
             use weiche::kurve::Richtung::{Außen, Innen};
-            let richtung = match steuerung.richtung() {
+            let richtung = match steuerung.richtung.clone() {
                 Innen => Außen,
                 Außen => Innen,
             };
@@ -123,7 +123,7 @@ where
                 Richtung::{Gerade, Links, Rechts},
                 RichtungInformation,
             };
-            let richtung = match steuerung.richtung() {
+            let richtung = match steuerung.richtung.clone() {
                 RichtungInformation { aktuelle_richtung: Gerade, letzte_richtung: Links } => Rechts,
                 RichtungInformation { aktuelle_richtung: Gerade, letzte_richtung: Rechts } => Links,
                 RichtungInformation { aktuelle_richtung: Gerade, letzte_richtung: Gerade } => {
@@ -144,7 +144,7 @@ where
         }),
         SKurvenWeiche(_id, steuerung) => steuerung.as_ref().map(|steuerung| {
             use weiche::gerade::Richtung::{Gerade, Kurve};
-            let richtung = match steuerung.richtung() {
+            let richtung = match steuerung.richtung.clone() {
                 Gerade => Kurve,
                 Kurve => Gerade,
             };
@@ -155,7 +155,7 @@ where
         }),
         Kreuzung(_id, steuerung) => steuerung.as_ref().map(|steuerung| {
             use weiche::gerade::Richtung::{Gerade, Kurve};
-            let richtung = match steuerung.richtung() {
+            let richtung = match steuerung.richtung.clone() {
                 Gerade => Kurve,
                 Kurve => Gerade,
             };
