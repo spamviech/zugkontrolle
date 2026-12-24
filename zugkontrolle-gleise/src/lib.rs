@@ -241,9 +241,9 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn streckenabschnitt_hinzufügen(
         &mut self,
         name: streckenabschnitt::Name,
-        streckenabschnitt: Streckenabschnitt,
+        streckenabschnitt: StreckenabschnittStatus,
         geschwindigkeit: Option<geschwindigkeit::Name>,
-    ) -> Option<(Streckenabschnitt, Option<geschwindigkeit::Name>)> {
+    ) -> Option<(StreckenabschnittStatus, Option<geschwindigkeit::Name>)> {
         self.zustand.streckenabschnitt_hinzufügen(name, streckenabschnitt, geschwindigkeit)
     }
 
@@ -267,10 +267,8 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn streckenabschnitt_mut<'s>(
         &'s mut self,
         name: &streckenabschnitt::Name,
-    ) -> Result<&'s mut Streckenabschnitt, StreckenabschnittEntferntFehler> {
-        self.zustand
-            .streckenabschnitt_mut(name)
-            .map(|(streckenabschnitt, _steuerung)| streckenabschnitt)
+    ) -> Result<&'s mut StreckenabschnittStatus, StreckenabschnittEntferntFehler> {
+        self.zustand.streckenabschnitt_mut(name).map(|(status, _steuerung)| status)
     }
 
     /// Entferne einen Streckenabschnitt.
@@ -283,10 +281,8 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn streckenabschnitt_entfernen(
         &mut self,
         name: &streckenabschnitt::Name,
-    ) -> Result<Streckenabschnitt, StreckenabschnittEntferntFehler> {
-        self.zustand
-            .streckenabschnitt_entfernen(name)
-            .map(|(streckenabschnitt, _geschwindigkeit)| streckenabschnitt)
+    ) -> Result<StreckenabschnittStatus, StreckenabschnittEntferntFehler> {
+        self.zustand.streckenabschnitt_entfernen(name).map(|(status, _geschwindigkeit)| status)
     }
 
     /// Alle aktuell bekannten Streckenabschnitte.
@@ -300,7 +296,7 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
         self.zustand
             .streckenabschnitt_status_map()
             .iter()
-            .map(|(name, status)| funktion(name, status))
+            .map(|(name, (status, _geschwindigkeit))| funktion(name, status))
             .collect()
     }
 
@@ -310,9 +306,9 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn geschwindigkeit_hinzufügen(
         &mut self,
         name: geschwindigkeit::Name,
-        geschwindigkeit: Geschwindigkeit,
-    ) -> Option<Geschwindigkeit> {
-        self.zustand.geschwindigkeit_hinzufügen(name, geschwindigkeit)
+        status: GeschwindigkeitStatus,
+    ) -> Option<GeschwindigkeitStatus> {
+        self.zustand.geschwindigkeit_hinzufügen(name, status)
     }
 
     /// Erhalte eine Referenz auf einen Streckenabschnitt (falls vorhanden).
@@ -335,7 +331,7 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn geschwindigkeit_mut<'s>(
         &'s mut self,
         name: &geschwindigkeit::Name,
-    ) -> Result<&'s mut Geschwindigkeit, GeschwindigkeitEntferntFehler> {
+    ) -> Result<&'s mut GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
         self.zustand.geschwindigkeit_mut(name)
     }
 
@@ -349,7 +345,7 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn geschwindigkeit_entfernen(
         &mut self,
         name: &geschwindigkeit::Name,
-    ) -> Result<Geschwindigkeit, GeschwindigkeitEntferntFehler> {
+    ) -> Result<GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
         self.zustand.geschwindigkeit_entfernen(name)
     }
 

@@ -22,7 +22,7 @@ use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::{Aktualisieren, Steuerung},
         plan::{AktionSchalten, AktionStreckenabschnitt, AnyAktionSchalten},
-        streckenabschnitt::Streckenabschnitt,
+        status::StreckenabschnittStatus,
     },
     weiche,
 };
@@ -76,7 +76,7 @@ fn aktion_bauen(
 /// Aktion für ein im Modus "Fahren" angeklicktes Gleis.
 fn aktion_fahren<AktualisierenNachricht>(
     _gleis_steuerung: AnyIdSteuerung,
-    _streckenabschnitt: Option<&Streckenabschnitt>,
+    _streckenabschnitt: Option<&StreckenabschnittStatus>,
     _sender: Sender<AktualisierenNachricht>,
 ) -> Option<Nachricht>
 where

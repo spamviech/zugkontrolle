@@ -161,12 +161,11 @@ where
     }
 }
 
-/// Streckenabschnitte und ihre Namen.
+/// Streckenabschnitte und ihre GUI-Statuskopien.
 pub(crate) type StreckenabschnittMap =
-    HashMap<streckenabschnitt::Name, (Streckenabschnitt, Option<geschwindigkeit::Name>)>;
-type StreckenabschnittStatusMap = HashMap<streckenabschnitt::Name, StreckenabschnittStatus>;
-/// Geschwindigkeiten und ihre Namen.
-type GeschwindigkeitMap = HashMap<geschwindigkeit::Name, Geschwindigkeit>;
+    HashMap<streckenabschnitt::Name, (StreckenabschnittStatus, Option<geschwindigkeit::Name>)>;
+/// Geschwindigkeiten und ihre GUI-Statuskopien.
+type GeschwindigkeitMap = HashMap<geschwindigkeit::Name, GeschwindigkeitStatus>;
 
 /// Alle [Gleise](Gleis), [Geschwindigkeiten](Geschwindigkeit),
 /// [`Streckenabschnitte`](Streckenabschnitt), [Pläne](PlanMitIds),
@@ -177,12 +176,8 @@ pub(crate) struct Zustand {
     zugtyp: Zugtyp,
     /// Aktuell bekannte Geschwindigkeiten.
     geschwindigkeiten: GeschwindigkeitMap,
-    /// Kopierter Laufzeitstatus bekannter Geschwindigkeiten.
-    geschwindigkeits_status: HashMap<geschwindigkeit::Name, GeschwindigkeitStatus>,
-    /// Aktuell bekannte Streckenabschnitte.
+    /// Aktuell bekannte Streckenabschnitte samt kopiertem Laufzeitstatus.
     streckenabschnitte: StreckenabschnittMap,
-    /// Kopierter Laufzeitstatus bekannter Streckenabschnitte.
-    streckenabschnitt_status: HashMap<streckenabschnitt::Name, StreckenabschnittStatus>,
     /// Kopierter Laufzeitstatus bekannter Weichen.
     weichen_status: HashMap<String, WeicheStatus>,
     /// Kopierter Laufzeitstatus bekannter Kontakte.
@@ -225,9 +220,7 @@ impl Zustand {
         Zustand {
             zugtyp,
             geschwindigkeiten: GeschwindigkeitMap::new(),
-            geschwindigkeits_status: HashMap::new(),
             streckenabschnitte: StreckenabschnittMap::new(),
-            streckenabschnitt_status: HashMap::new(),
             weichen_status: HashMap::new(),
             kontakt_status: HashMap::new(),
             gleise: GleiseDaten::neu(),
@@ -262,14 +255,14 @@ impl Zustand {
         wert: u8,
         fahrtrichtung: Option<zugkontrolle_gleis::steuerung::geschwindigkeit::Fahrtrichtung>,
     ) {
-        if let Some(kopie) = self.geschwindigkeits_status.get_mut(name) {
+        if let Some(kopie) = self.geschwindigkeiten.get_mut(name) {
             kopie.wert = wert;
             kopie.fahrtrichtung = fahrtrichtung;
         }
     }
 
     fn status_streckenabschnitt(&mut self, name: &streckenabschnitt::Name, fließend: bool) {
-        if let Some(kopie) = self.streckenabschnitt_status.get_mut(name) {
+        if let Some((kopie, _geschwindigkeit)) = self.streckenabschnitte.get_mut(name) {
             kopie.fließend = if fließend { Fließend::Fließend } else { Fließend::Gesperrt };
         }
     }
@@ -344,7 +337,7 @@ impl Zustand {
     pub(crate) fn geschwindigkeits_status(
         &self,
     ) -> &HashMap<geschwindigkeit::Name, GeschwindigkeitStatus> {
-        &self.geschwindigkeits_status
+        &self.geschwindigkeiten
     }
 
     /// Erhalte die GUI-Kopie einer Geschwindigkeit.
@@ -352,24 +345,22 @@ impl Zustand {
         &self,
         name: &geschwindigkeit::Name,
     ) -> Result<&GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
-        self.geschwindigkeits_status
-            .get(name)
-            .ok_or_else(|| GeschwindigkeitEntferntFehler(name.clone()))
-    }
-
-    /// Erhalte eine Referenz der [Geschwindigkeit] mit Name `name`.
-    pub(crate) fn geschwindigkeit(
-        &self,
-        name: &geschwindigkeit::Name,
-    ) -> Result<&Geschwindigkeit, GeschwindigkeitEntferntFehler> {
         self.geschwindigkeiten.get(name).ok_or_else(|| GeschwindigkeitEntferntFehler(name.clone()))
     }
 
-    /// Erhalte eine veränderliche Referenz der [Geschwindigkeit] mit Name `name`.
+    /// Erhalte die GUI-Kopie einer Geschwindigkeit.
+    pub(crate) fn geschwindigkeit(
+        &self,
+        name: &geschwindigkeit::Name,
+    ) -> Result<&GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
+        self.geschwindigkeiten.get(name).ok_or_else(|| GeschwindigkeitEntferntFehler(name.clone()))
+    }
+
+    /// Erhalte eine veränderliche GUI-Kopie einer Geschwindigkeit.
     pub(crate) fn geschwindigkeit_mut(
         &mut self,
         name: &geschwindigkeit::Name,
-    ) -> Result<&mut Geschwindigkeit, GeschwindigkeitEntferntFehler> {
+    ) -> Result<&mut GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
         self.geschwindigkeiten
             .get_mut(name)
             .ok_or_else(|| GeschwindigkeitEntferntFehler(name.clone()))
@@ -382,15 +373,9 @@ impl Zustand {
     pub(crate) fn geschwindigkeit_hinzufügen(
         &mut self,
         name: geschwindigkeit::Name,
-        geschwindigkeit: Geschwindigkeit,
-    ) -> Option<Geschwindigkeit> {
-        let serialisiert = geschwindigkeit.serialisiere();
-        let wert = geschwindigkeit.aktuelle_geschwindigkeit();
-        let fahrtrichtung = geschwindigkeit.aktuelle_fahrtrichtung();
-        let _ = self
-            .geschwindigkeits_status
-            .insert(name.clone(), GeschwindigkeitStatus::neu(serialisiert, wert, fahrtrichtung));
-        self.geschwindigkeiten.insert(name, geschwindigkeit)
+        status: GeschwindigkeitStatus,
+    ) -> Option<GeschwindigkeitStatus> {
+        self.geschwindigkeiten.insert(name, status)
     }
 
     /// Entferne eine [Geschwindigkeit] mit Name `name` und gebe sie zurück.
@@ -401,8 +386,7 @@ impl Zustand {
     pub(crate) fn geschwindigkeit_entfernen(
         &mut self,
         name: &geschwindigkeit::Name,
-    ) -> Result<Geschwindigkeit, GeschwindigkeitEntferntFehler> {
-        let _ = self.geschwindigkeits_status.remove(name);
+    ) -> Result<GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
         for (_streckenabschnitt, geschwindigkeit) in self.streckenabschnitte.values_mut() {
             if Some(name) == geschwindigkeit.as_ref() {
                 *geschwindigkeit = None;
@@ -419,10 +403,8 @@ impl Zustand {
     }
 
     /// Erhalte die GUI-Kopien aller Streckenabschnitte.
-    pub(crate) fn streckenabschnitt_status_map(
-        &self,
-    ) -> &HashMap<streckenabschnitt::Name, StreckenabschnittStatus> {
-        &self.streckenabschnitt_status
+    pub(crate) fn streckenabschnitt_status_map(&self) -> &StreckenabschnittMap {
+        &self.streckenabschnitte
     }
 
     /// Erhalte die GUI-Kopie eines Streckenabschnitts.
@@ -430,8 +412,9 @@ impl Zustand {
         &self,
         name: &streckenabschnitt::Name,
     ) -> Result<&StreckenabschnittStatus, StreckenabschnittEntferntFehler> {
-        self.streckenabschnitt_status
+        self.streckenabschnitte
             .get(name)
+            .map(|(status, _)| status)
             .ok_or_else(|| StreckenabschnittEntferntFehler(name.clone()))
     }
 
@@ -440,8 +423,10 @@ impl Zustand {
     pub(crate) fn streckenabschnitt(
         &self,
         name: &streckenabschnitt::Name,
-    ) -> Result<&(Streckenabschnitt, Option<geschwindigkeit::Name>), StreckenabschnittEntferntFehler>
-    {
+    ) -> Result<
+        &(StreckenabschnittStatus, Option<geschwindigkeit::Name>),
+        StreckenabschnittEntferntFehler,
+    > {
         self.streckenabschnitte
             .get(name)
             .ok_or_else(|| StreckenabschnittEntferntFehler(name.clone()))
@@ -453,7 +438,7 @@ impl Zustand {
         &mut self,
         name: &streckenabschnitt::Name,
     ) -> Result<
-        &mut (Streckenabschnitt, Option<geschwindigkeit::Name>),
+        &mut (StreckenabschnittStatus, Option<geschwindigkeit::Name>),
         StreckenabschnittEntferntFehler,
     > {
         self.streckenabschnitte
@@ -468,15 +453,10 @@ impl Zustand {
     pub(crate) fn streckenabschnitt_hinzufügen(
         &mut self,
         name: streckenabschnitt::Name,
-        streckenabschnitt: Streckenabschnitt,
+        status: StreckenabschnittStatus,
         geschwindigkeit: Option<geschwindigkeit::Name>,
-    ) -> Option<(Streckenabschnitt, Option<geschwindigkeit::Name>)> {
-        let serialisiert = streckenabschnitt.serialisiere();
-        let fließend = streckenabschnitt.fließend();
-        let _ = self
-            .streckenabschnitt_status
-            .insert(name.clone(), StreckenabschnittStatus::neu(serialisiert, fließend));
-        self.streckenabschnitte.insert(name, (streckenabschnitt, geschwindigkeit))
+    ) -> Option<(StreckenabschnittStatus, Option<geschwindigkeit::Name>)> {
+        self.streckenabschnitte.insert(name, (status, geschwindigkeit))
     }
 
     /// Entferne einen [Streckenabschnitt] mit Name `name` und gebe sie zurück.
@@ -487,9 +467,10 @@ impl Zustand {
     pub(crate) fn streckenabschnitt_entfernen(
         &mut self,
         name: &streckenabschnitt::Name,
-    ) -> Result<(Streckenabschnitt, Option<geschwindigkeit::Name>), StreckenabschnittEntferntFehler>
-    {
-        let _ = self.streckenabschnitt_status.remove(name);
+    ) -> Result<
+        (StreckenabschnittStatus, Option<geschwindigkeit::Name>),
+        StreckenabschnittEntferntFehler,
+    > {
         self.gleise.entferne_streckenabschnitt(name);
         self.streckenabschnitte
             .remove(name)
@@ -594,7 +575,7 @@ impl Zustand {
         self.gleise.darstellen_aller_gleise(
             frame,
             &self.zugtyp,
-            &self.streckenabschnitt_status,
+            &self.streckenabschnitte,
             transparent_hintergrund,
             ist_gehalten,
             farbe,
@@ -611,7 +592,7 @@ impl Zustand {
         let streckenabschnitt = streckenabschnitt_id.and_then(|streckenabschnitt_name| {
             self.streckenabschnitte
                 .get(&streckenabschnitt_name)
-                .map(|(streckenabschnitt, _geschwindigkeit_name)| streckenabschnitt)
+                .map(|(status, _geschwindigkeit_name)| status)
         });
         Some(GleisAnPosition { id_steuerung, position, winkel, streckenabschnitt })
     }
@@ -627,7 +608,7 @@ pub(crate) struct GleisAnPosition<'t> {
     /// Winkel.
     pub winkel: Winkel,
     /// Streckenabschnitt.
-    pub streckenabschnitt: Option<&'t Streckenabschnitt>,
+    pub streckenabschnitt: Option<&'t StreckenabschnittStatus>,
 }
 
 /// Alle Gleise, sowie das Rechteck zum speichern im [`RStern`] mit ihrer Id.
@@ -1490,7 +1471,7 @@ impl GleiseDaten {
         &self,
         frame: &mut Frame<'_>,
         zugtyp: &Zugtyp,
-        streckenabschnitte: &StreckenabschnittStatusMap,
+        streckenabschnitte: &StreckenabschnittMap,
         transparent_hintergrund: impl Fn(AnyId, Fließend) -> Transparenz,
     ) {
         /// Färbe den Hintergrund des zur `$gleis_id` gehörenden Gleises.
@@ -1515,7 +1496,7 @@ impl GleiseDaten {
                     .streckenabschnitt
                     .as_ref()
                     .and_then(|name| streckenabschnitte.get(name))
-                    .map(|status| (status.serialisiert.farbe(), status.fließend));
+                    .map(|(status, _)| (status.serialisiert.farbe(), status.fließend));
                 frame.with_save(|frame| {
                     bewege_an_position(frame, $position);
                     // Färbe Hintergrund.
@@ -1705,7 +1686,7 @@ impl GleiseDaten {
         &self,
         frame: &mut Frame<'_>,
         zugtyp: &Zugtyp,
-        streckenabschnitte: &StreckenabschnittStatusMap,
+        streckenabschnitte: &StreckenabschnittMap,
         transparent_hintergrund: impl Fn(AnyId, Fließend) -> Transparenz,
         ist_gehalten: impl Fn(AnyId) -> bool,
         farbe: Farbe,

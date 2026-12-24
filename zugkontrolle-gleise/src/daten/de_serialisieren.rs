@@ -32,6 +32,7 @@ use zugkontrolle_gleis::{
             Zweileiter, ZweileiterSerialisiert,
         },
         plan::{self, IdsSerialisieren, LaufzeitIds, SerialisiertIds, Übersetzen},
+        status::{GeschwindigkeitStatus, StreckenabschnittStatus},
         streckenabschnitt::{self, Streckenabschnitt},
     },
     weiche::{
@@ -582,10 +583,16 @@ impl Zustand {
                     .collect();
             )*};
         }
-        serialisiere_maps!(
-            (geschwindigkeit): geschwindigkeiten - clone,
-            (streckenabschnitt, geschwindigkeit): streckenabschnitte - clone,
-        );
+        let geschwindigkeiten = geschwindigkeiten
+            .iter()
+            .map(|(name, status)| (name.clone(), status.serialisiert.clone()))
+            .collect();
+        let streckenabschnitte = streckenabschnitte
+            .iter()
+            .map(|(name, (status, geschwindigkeit))| {
+                (name.clone(), (status.serialisiert.clone(), geschwindigkeit.clone()))
+            })
+            .collect();
         let pläne = pläne
             .iter()
             .map(|(name, plan)| (name.clone(), IdsSerialisieren::plan(plan.clone())))
@@ -598,51 +605,6 @@ impl Zustand {
             pläne,
         }
     }
-
-    /// Gebe alle im [`Zustand`] verwendeten [`Anschlüsse`] zurück.
-    fn anschlüsse_ausgeben(&mut self) -> Anschlüsse {
-        let Zustand { zugtyp: _, geschwindigkeiten, streckenabschnitte, gleise, .. } = self;
-        let GleiseDaten {
-            geraden,
-            kurven,
-            weichen,
-            dreiwege_weichen,
-            kurven_weichen,
-            s_kurven_weichen,
-            kreuzungen,
-            rstern: _,
-        } = gleise;
-        let mut anschlüsse = Anschlüsse::default();
-        /// Gebe das erste Argument zurück.
-        macro_rules! head {
-            ($head:ident $(, $tail:ident)* $(,)?) => {
-                $head
-            };
-        }
-        /// Sammle alle Anschlüsse in den [`HashMaps`](HashMap),
-        /// mit den entsprechenden `$matching`-pattern für die Werte.
-        ///
-        /// Auf das erste pattern-argument wird [`Serialisiere::anschlüsse`] aufgerufen.
-        macro_rules! collect_anschlüsse {
-            (($($matching: ident),+) : $map: ident) => {
-                #[expect(clippy::allow_attributes, reason = "unused_parens")]
-                #[allow(unused_parens, reason = "Aufruf mit einem einzelnen Argument.")]
-                for (_id, ($($matching),+)) in $map.drain() {
-                    anschlüsse.anhängen(head!($($matching),+).anschlüsse());
-                }
-            };
-        }
-        collect_anschlüsse!((geschwindigkeit): geschwindigkeiten);
-        collect_anschlüsse!((streckenabschnitt, _geschwindigkeit): streckenabschnitte);
-        collect_anschlüsse!((gerade, _streckenabschnitt): geraden);
-        collect_anschlüsse!((kurve, _streckenabschnitt): kurven);
-        collect_anschlüsse!((weiche, _streckenabschnitt): weichen);
-        collect_anschlüsse!((dreiwege_weiche, _streckenabschnitt): dreiwege_weichen);
-        collect_anschlüsse!((kurven_weiche, _streckenabschnitt): kurven_weichen);
-        collect_anschlüsse!((s_kurven_weiche, _streckenabschnitt): s_kurven_weichen);
-        collect_anschlüsse!((kreuzung, _streckenabschnitt): kreuzungen);
-        anschlüsse
-    }
 }
 
 /// Ersetze die gespeicherten Verweise eines Plans durch die Ids der geladenen Steuerungen.
@@ -650,10 +612,12 @@ struct IdÜbersetzer<'t> {
     /// Die geladenen [`GleisIds`](GleisId).
     ids: &'t IdMaps,
     /// Die geladenen Geschwindigkeiten.
-    geschwindigkeiten: &'t HashMap<geschwindigkeit::Name, Geschwindigkeit>,
+    geschwindigkeiten: &'t HashMap<geschwindigkeit::Name, GeschwindigkeitStatus>,
     /// Die geladenen Streckenabschnitte.
-    streckenabschnitte:
-        &'t HashMap<streckenabschnitt::Name, (Streckenabschnitt, Option<geschwindigkeit::Name>)>,
+    streckenabschnitte: &'t HashMap<
+        streckenabschnitt::Name,
+        (StreckenabschnittStatus, Option<geschwindigkeit::Name>),
+    >,
 }
 
 /// Erhalte die [`GleisId`] zur gespeicherten Id, oder einen [`UnbekannteReferenz`]-Fehler.
@@ -776,11 +740,34 @@ impl ZustandSerialisiert {
             )*};
         }
 
-        reserviere_maps!(
-            anschlüsse =>
-            geschwindigkeiten;
-            streckenabschnitte, geschwindigkeit;
-        );
+        let geschwindigkeiten = geschwindigkeiten
+            .into_iter()
+            .map(|(name, serialisiert)| {
+                (
+                    name,
+                    zugkontrolle_gleis::steuerung::status::GeschwindigkeitStatus::neu(
+                        serialisiert,
+                        0,
+                        None,
+                    ),
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let streckenabschnitte = streckenabschnitte
+            .into_iter()
+            .map(|(name, (serialisiert, geschwindigkeit))| {
+                (
+                    name,
+                    (
+                        zugkontrolle_gleis::steuerung::status::StreckenabschnittStatus::neu(
+                            serialisiert,
+                            zugkontrolle_anschluss::polarität::Fließend::Gesperrt,
+                        ),
+                        geschwindigkeit,
+                    ),
+                )
+            })
+            .collect::<HashMap<_, _>>();
         let (gleise, _anschlüsse) = gleise.reserviere(
             &zugtyp,
             lager,
@@ -807,38 +794,10 @@ impl ZustandSerialisiert {
             acc_pläne
         });
 
-        let geschwindigkeits_status = geschwindigkeiten
-            .iter()
-            .map(|(name, geschwindigkeit)| {
-                let serialisiert = geschwindigkeit.serialisiere();
-                (
-                    name.clone(),
-                    zugkontrolle_gleis::steuerung::status::GeschwindigkeitStatus::neu(
-                        serialisiert,
-                        geschwindigkeit.aktuelle_geschwindigkeit(),
-                        geschwindigkeit.aktuelle_fahrtrichtung(),
-                    ),
-                )
-            })
-            .collect();
-        let streckenabschnitt_status = streckenabschnitte
-            .iter()
-            .map(|(name, (streckenabschnitt, _))| {
-                (
-                    name.clone(),
-                    zugkontrolle_gleis::steuerung::status::StreckenabschnittStatus::neu(
-                        streckenabschnitt.serialisiere(),
-                        streckenabschnitt.fließend(),
-                    ),
-                )
-            })
-            .collect();
         let zustand = Zustand {
             zugtyp,
             geschwindigkeiten,
-            geschwindigkeits_status,
             streckenabschnitte,
-            streckenabschnitt_status,
             weichen_status: HashMap::new(),
             kontakt_status: HashMap::new(),
             gleise,
@@ -882,7 +841,7 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     {
         // aktuellen Zustand zurücksetzen, bisherige Anschlüsse sammeln
         self.erzwinge_neuzeichnen();
-        let anschlüsse = self.zustand.anschlüsse_ausgeben();
+        let anschlüsse = Anschlüsse::default();
 
         // pivot, skalieren, modus, letzte_maus_position, letzte_canvas_größe nicht anpassen
 
@@ -1195,8 +1154,7 @@ mod test {
         }));
         assert_eq!(
             zustand
-                .geschwindigkeits_status
-                .get(&geschwindigkeit_name())
+                .geschwindigkeit_status(&geschwindigkeit_name())
                 .expect("Geschwindigkeitsstatus vorhanden")
                 .wert,
             5
@@ -1208,8 +1166,7 @@ mod test {
         }));
         assert_eq!(
             zustand
-                .streckenabschnitt_status
-                .get(&streckenabschnitt_name())
+                .streckenabschnitt_status(&streckenabschnitt_name())
                 .expect("Streckenabschnittstatus vorhanden")
                 .fließend,
             Fließend::Fließend
