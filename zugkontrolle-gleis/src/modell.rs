@@ -997,7 +997,40 @@ impl Modell {
                                         .await;
                                     let _ = empfänger.recv().await;
                                 }
-                                let _ = registry.borrow_mut().weichen.remove(&gleis_id);
+                                let weiche = registry.borrow_mut().weichen.remove(&gleis_id);
+                                match weiche {
+                                    Some(WeicheSender::Gerade(sender)) => {
+                                        let (empfänger, entnehmen) = Antwort::neu();
+                                        if sender
+                                            .send(WeicheBefehl::Entnehmen { antwort: entnehmen })
+                                            .await
+                                            .is_ok()
+                                        {
+                                            let _ = empfänger.recv().await;
+                                        }
+                                    },
+                                    Some(WeicheSender::Kurve(sender)) => {
+                                        let (empfänger, entnehmen) = Antwort::neu();
+                                        if sender
+                                            .send(WeicheBefehl::Entnehmen { antwort: entnehmen })
+                                            .await
+                                            .is_ok()
+                                        {
+                                            let _ = empfänger.recv().await;
+                                        }
+                                    },
+                                    Some(WeicheSender::Dreiwege(sender)) => {
+                                        let (empfänger, entnehmen) = Antwort::neu();
+                                        if sender
+                                            .send(WeicheBefehl::Entnehmen { antwort: entnehmen })
+                                            .await
+                                            .is_ok()
+                                        {
+                                            let _ = empfänger.recv().await;
+                                        }
+                                    },
+                                    None => {},
+                                }
                                 let _ = antwort.beantworten(Ok(Status::Kontakt {
                                     name: "".to_owned(),
                                     level: Level::Low,
