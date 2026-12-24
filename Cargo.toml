@@ -16,6 +16,7 @@ members = [
     "zugkontrolle-argumente",
     "zugkontrolle-gleis",
     "zugkontrolle-gleise",
+    "zugkontrolle-modell",
     "zugkontrolle-lizenzen",
     "zugkontrolle-lizenzen-macros",
     "zugkontrolle-macros",
@@ -277,6 +278,10 @@ version = "3.0.0"
 
 [workspace.dependencies.zugkontrolle-gleise]
 path = "zugkontrolle-gleise"
+version = "3.0.0"
+
+[workspace.dependencies.zugkontrolle-modell]
+path = "zugkontrolle-modell"
 version = "3.0.0"
 
 [workspace.dependencies.zugkontrolle-id]

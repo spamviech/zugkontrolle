@@ -13,8 +13,6 @@ use zugkontrolle_anschluss::{
 };
 use zugkontrolle_typen::MitName;
 
-use crate::modell::KontaktBefehl;
-
 /// Name eines [`Kontaktes`](Kontakt).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Name(pub String);
@@ -81,14 +79,14 @@ impl Kontakt {
         mut anschluss: InputAnschluss,
         trigger: Trigger,
         letztes_level: Option<Level>,
-        sender: channel::Sender<KontaktBefehl>,
+        sender: channel::Sender<Level>,
     ) -> Result<Self, (Fehler, InputAnschluss)> {
         let set_async_interrupt_result =
             anschluss.setze_async_interrupt(Trigger::Both, move |event| {
                 let Some(neues_level) = event.trigger.neues_level() else {
                     return;
                 };
-                if let Err(fehler) = sender.try_send(KontaktBefehl::Ausgelöst(neues_level)) {
+                if let Err(fehler) = sender.try_send(neues_level) {
                     log::error!(
                         "Kontakt-Event konnte nicht an den Modell-Task gesendet werden: {fehler:?}"
                     );
@@ -220,7 +218,7 @@ impl Serialisiere<KontaktSerialisiert> for Kontakt {
 }
 
 impl Reserviere<Kontakt> for KontaktSerialisiert {
-    type MoveArg = channel::Sender<KontaktBefehl>;
+    type MoveArg = channel::Sender<Level>;
     type MutRefArg = ();
     type RefArg = ();
 

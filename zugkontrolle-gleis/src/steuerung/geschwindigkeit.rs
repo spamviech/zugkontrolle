@@ -237,7 +237,7 @@ impl Leiter {
 #[derive(Debug)]
 pub struct Geschwindigkeit {
     /// Die Anschlüsse zur Steuerung abhängig von der Leiter-Art.
-    pub(crate) leiter: Leiter,
+    pub leiter: Leiter,
 }
 
 impl Display for Geschwindigkeit {

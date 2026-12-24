@@ -19,6 +19,7 @@ use zugkontrolle_argumente::{Argumente, I2cSettings};
 use zugkontrolle_gleis::steuerung::streckenabschnitt::Name as StreckenabschnittName;
 use zugkontrolle_gleis::zugtyp::Zugtyp;
 use zugkontrolle_gleise::Gleise;
+use zugkontrolle_modell::{Modell, ModellHandle};
 use zugkontrolle_typen::{canvas::Position, farbe::Farbe, vektor::Vektor};
 use zugkontrolle_widget::{
     auswahl::AuswahlZustand,
@@ -51,6 +52,8 @@ pub struct MessageBox {
 pub struct Zugkontrolle {
     /// Alle Gleise, Streckenabschnitte, und Geschwindigkeiten.
     gleise: Gleise<Nachricht>,
+    /// Modell-Thread, der sämtliche Hardware-Geräte besitzt.
+    modell: ModellHandle,
     /// Noch verfügbare Anschlüsse.
     lager: Arc<RwLock<Lager>>,
     /// Der Stil für verwendete [`Scrollable-Widgets`](iced::widget::Scrollable).
@@ -179,8 +182,11 @@ impl Zugkontrolle {
             sender.clone(),
         );
 
+        let modell = Modell::starten(Arc::clone(&lager), sender.clone());
+
         let zugkontrolle = Zugkontrolle {
             gleise,
+            modell,
             lager,
             scrollable_style: style::sammlung::Sammlung::neu(10.),
             i2c_settings,

@@ -236,6 +236,7 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
   `MitRichtung`/`MitKontakt` für Anzeige-Typen; `Zustand`/`Gleis<T>` halten Kopie; `Gleise::{streckenabschnitt, geschwindigkeit, ..}`-Zugriffe und `draw` lesen die Kopie;
   `Nachricht::Modell(Ereignis)` aktualisiert die Kopie und löst Neuzeichnen aus.
 - [-] **E – Lebenszyklus** (nach B; parallel zu D möglich): `Geschwindigkeit/Streckenabschnitt hinzufügen/entfernen`, `anschlüsse_anpassen`/`steuerung_aktualisieren` als Tasks im Modell:
+  - Separate Modell-Laufzeit in neues Workspace-Crate `zugkontrolle-modell` extrahiert; `zugkontrolle-gleis` besitzt keine Modell-Protocol-/Thread-Abhängigkeit.
   altes Gerät per `Entnehmen` zurückholen, `Lager` synchron nutzen (Reservieren + Wiederherstellen, `SteuerungAktualisierenFehler` nach `modell`), neuen Geräte-Task spawnen, Registry aktualisieren,
   Gleis entfernen (`Befehl::GleisSteuerung{None}`), `laden` zweistufig (siehe Migration Notes), `speichern` aus der Kopie; Antworten per `Task::perform`.
 - [ ] **F – Anwendung/Klicks** (nach C, D und E): `Zugkontrolle` hält `ModellHandle`; `aktion_ausführen`/`async_aktion_ausführen` und das `lager`-Feld entfallen; Klicks (`gleise/update.rs`) und Widget (`AktionGeschwindigkeit` mit `Name`)

@@ -36,16 +36,18 @@ async fn geschwindigkeit_richtung_ändern<Nachricht: From<Ereignis>>(
     status_senden(gui_sender, geschwindigkeit_status(name, gerät));
     Timer::after(einstellungen.stopp_zeit).await;
 
-    let mittelleiter =
-        matches!(&gerät.leiter, crate::steuerung::geschwindigkeit::Leiter::Mittelleiter(_));
+    let mittelleiter = matches!(
+        &gerät.leiter,
+        zugkontrolle_gleis::steuerung::geschwindigkeit::Leiter::Mittelleiter(_)
+    );
     match &mut gerät.leiter {
-        crate::steuerung::geschwindigkeit::Leiter::Mittelleiter(gerät) => gerät
+        zugkontrolle_gleis::steuerung::geschwindigkeit::Leiter::Mittelleiter(gerät) => gerät
             .umdrehen_aktivieren(
                 einstellungen.pwm_frequenz,
                 einstellungen.verhältnis_fahrspannung_überspannung,
             )
             .map_err(|fehler| format!("{fehler:?}"))?,
-        crate::steuerung::geschwindigkeit::Leiter::Zweileiter(gerät) => {
+        zugkontrolle_gleis::steuerung::geschwindigkeit::Leiter::Zweileiter(gerät) => {
             if let Some(fahrtrichtung) = ziel {
                 gerät.fahrtrichtung_einstellen(fahrtrichtung)
             } else {
@@ -57,7 +59,8 @@ async fn geschwindigkeit_richtung_ändern<Nachricht: From<Ereignis>>(
     status_senden(gui_sender, geschwindigkeit_status(name, gerät));
     if mittelleiter {
         Timer::after(einstellungen.umdrehen_zeit).await;
-        if let crate::steuerung::geschwindigkeit::Leiter::Mittelleiter(gerät) = &mut gerät.leiter
+        if let zugkontrolle_gleis::steuerung::geschwindigkeit::Leiter::Mittelleiter(gerät) =
+            &mut gerät.leiter
         {
             gerät.umdrehen_deaktivieren().map_err(|fehler| format!("{fehler:?}"))?;
         }
@@ -216,20 +219,31 @@ async fn weiche_task<Nachricht, T, R, A>(
 pub(super) async fn kontakt_task<Nachricht: From<Ereignis>>(
     mut gerät: Kontakt,
     empfänger: channel::Receiver<KontaktBefehl>,
+    level_empfänger: channel::Receiver<Level>,
     gui_sender: Sender<Nachricht>,
 ) {
     let (_, trigger) = gerät
         .aktuelles_level_und_trigger()
         .unwrap_or((None, zugkontrolle_anschluss::trigger::Trigger::Disabled));
     let mut waiter: Vec<Antwort<Level>> = Vec::new();
-    while let Ok(befehl) = empfänger.recv().await {
-        match befehl {
-            KontaktBefehl::Warten { antwort } => {
+    let mut level_offen = true;
+    loop {
+        let eingabe = if level_offen {
+            smol::future::race(async { either::Either::Left(empfänger.recv().await) }, async {
+                either::Either::Right(level_empfänger.recv().await)
+            })
+            .await
+        } else {
+            either::Either::Left(empfänger.recv().await)
+        };
+        match eingabe {
+            either::Either::Left(Ok(KontaktBefehl::Warten { antwort })) => {
                 if !antwort.ist_geschlossen() {
                     waiter.push(antwort);
                 }
             },
-            KontaktBefehl::Ausgelöst(level) => {
+            either::Either::Left(Ok(KontaktBefehl::Ausgelöst(level)))
+            | either::Either::Right(Ok(level)) => {
                 let name = gerät.name().0.clone();
                 gerät.setze_level(Some(level));
                 status_senden(&gui_sender, Status::Kontakt { name, level });
@@ -247,9 +261,13 @@ pub(super) async fn kontakt_task<Nachricht: From<Ereignis>>(
                     }
                 }
             },
-            KontaktBefehl::Entnehmen { antwort } => {
+            either::Either::Left(Ok(KontaktBefehl::Entnehmen { antwort })) => {
                 let _ = antwort.beantworten(gerät);
                 break;
+            },
+            either::Either::Left(Err(_)) => break,
+            either::Either::Right(Err(_)) => {
+                level_offen = false;
             },
         }
     }
@@ -303,9 +321,10 @@ pub(super) fn starte_kontakt_task<Nachricht: From<Ereignis> + 'static>(
     executor: &LocalExecutor<'_>,
     gerät: Kontakt,
     empfänger: channel::Receiver<KontaktBefehl>,
+    level_empfänger: channel::Receiver<Level>,
     gui_sender: Sender<Nachricht>,
 ) {
-    executor.spawn(kontakt_task(gerät, empfänger, gui_sender)).detach();
+    executor.spawn(kontakt_task(gerät, empfänger, level_empfänger, gui_sender)).detach();
 }
 
 #[cfg(test)]

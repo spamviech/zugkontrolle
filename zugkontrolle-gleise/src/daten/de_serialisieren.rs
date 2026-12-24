@@ -1012,7 +1012,6 @@ mod test {
     use zugkontrolle_gleis::{
         gerade::GeradeUnit,
         id::AnyId,
-        modell::{Ereignis, Status},
         steuerung::{
             aktualisieren::Aktualisieren,
             geschwindigkeit::{self, GeschwindigkeitSerialisiert, MittelleiterSerialisiert},
@@ -1024,6 +1023,7 @@ mod test {
             streckenabschnitt::{self, StreckenabschnittSerialisiert},
         },
     };
+    use zugkontrolle_modell::{Ereignis, Status};
     use zugkontrolle_typen::{
         canvas::Position,
         farbe::Farbe,

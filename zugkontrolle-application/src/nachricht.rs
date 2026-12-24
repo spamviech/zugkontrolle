@@ -12,7 +12,6 @@ use zugkontrolle_gleis::{
     },
     kreuzung::KreuzungUnit,
     kurve::KurveUnit,
-    modell::Ereignis,
     steuerung::{
         aktualisieren::Aktualisieren,
         geschwindigkeit::{GeschwindigkeitSerialisiert, Name as GeschwindigkeitName},
@@ -31,6 +30,7 @@ use zugkontrolle_gleise::{
     nachricht::{Nachricht as GleiseNachricht, ZustandAktualisieren},
 };
 use zugkontrolle_id::GleisId;
+use zugkontrolle_modell::Ereignis;
 use zugkontrolle_typen::{
     farbe::Farbe, klick_quelle::KlickQuelle, skalar::Skalar, vektor::Vektor, winkel::Winkel,
 };

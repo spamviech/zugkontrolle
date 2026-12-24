@@ -35,7 +35,6 @@ use zugkontrolle_gleis::{
     },
     kreuzung::Kreuzung,
     kurve::Kurve,
-    modell::{Ereignis, Status},
     steuerung::{
         aktualisieren::{Aktualisieren, MitSteuerung, SomeAktualisierenSender, Steuerung},
         geschwindigkeit::{self, Geschwindigkeit},
@@ -52,6 +51,7 @@ use zugkontrolle_gleis::{
     zugtyp::Zugtyp,
 };
 use zugkontrolle_id::{GleisId, eindeutig::KeineIdVerfügbar};
+use zugkontrolle_modell::{Ereignis, Status};
 use zugkontrolle_typen::{
     Innerhalb, Transparenz, Zeichnen,
     canvas::{

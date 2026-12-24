@@ -4369,6 +4369,7 @@ dependencies = [
  "zugkontrolle-gleise",
  "zugkontrolle-id",
  "zugkontrolle-macros",
+ "zugkontrolle-modell",
  "zugkontrolle-typen",
  "zugkontrolle-widget",
 ]
@@ -4421,6 +4422,7 @@ dependencies = [
  "zugkontrolle-gleis",
  "zugkontrolle-id",
  "zugkontrolle-macros",
+ "zugkontrolle-modell",
  "zugkontrolle-typen",
  "zugkontrolle-util",
 ]
@@ -4463,6 +4465,23 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "zugkontrolle-modell"
+version = "3.0.0"
+dependencies = [
+ "either",
+ "log",
+ "nonempty",
+ "parking_lot 0.13.0",
+ "smol",
+ "zugkontrolle-anschluss",
+ "zugkontrolle-argumente",
+ "zugkontrolle-gleis",
+ "zugkontrolle-id",
+ "zugkontrolle-typen",
+ "zugkontrolle-util",
 ]
 
 [[package]]

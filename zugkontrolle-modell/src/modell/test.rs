@@ -28,14 +28,14 @@ use super::{
     StreckenabschnittBefehl, Timer, WeicheBefehl, kontakt_task, starte_geschwindigkeit_task,
     starte_streckenabschnitt_task, starte_weiche_task,
 };
-use crate::steuerung::{
+use zugkontrolle_gleis::steuerung::{
     plan::{
         AktionEnum, AktionSchalten, AktionStreckenabschnitt, AktionWarten, AnyAktionSchalten,
         GeradeWeicheId, PlanEnum,
     },
     streckenabschnitt,
 };
-use crate::{
+use zugkontrolle_gleis::{
     id::AnyIdSteuerungSerialisiert,
     steuerung::{
         geschwindigkeit::{Geschwindigkeit, Leiter, Mittelleiter, Name as GeschwindigkeitName},

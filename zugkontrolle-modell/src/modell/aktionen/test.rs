@@ -2,8 +2,10 @@
 
 use super::super::test::*;
 use super::*;
-use crate::{steuerung::streckenabschnitt, weiche::gerade::Richtung as WeichenRichtung};
 use std::{sync::mpsc, time::Duration};
+use zugkontrolle_gleis::{
+    steuerung::streckenabschnitt, weiche::gerade::Richtung as WeichenRichtung,
+};
 use zugkontrolle_id::GleisId;
 
 #[test]
@@ -53,7 +55,7 @@ fn plan_abbrechen_meldet_abbruch() {
 #[test]
 fn gleis_entfernt_fehler() {
     let _sperre = sperre_pins();
-    let id = GleisId::<crate::weiche::gerade::Weiche>::neu().expect("Weichen-Id");
+    let id = GleisId::<zugkontrolle_gleis::weiche::gerade::Weiche>::neu().expect("Weichen-Id");
     let aktion = AktionEnum::Schalten(AnyAktionSchalten::SchalteGerade(AktionSchalten {
         weiche: GeradeWeicheId::Weiche(id),
         richtung: WeichenRichtung::Kurve,

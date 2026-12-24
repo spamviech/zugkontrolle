@@ -82,7 +82,7 @@ async fn streckenabschnitt_aktion_ausführen(
 
 async fn gerade_weiche_aktion_ausführen(
     id: AnyId,
-    richtung: crate::weiche::gerade::Richtung,
+    richtung: zugkontrolle_gleis::weiche::gerade::Richtung,
     schalten_zeit: std::time::Duration,
     registry: &Rc<RefCell<Registry>>,
 ) -> Result<(), AktionsFehler> {
@@ -99,7 +99,7 @@ async fn gerade_weiche_aktion_ausführen(
 
 async fn kurven_weiche_aktion_ausführen(
     id: AnyId,
-    richtung: crate::weiche::kurve::Richtung,
+    richtung: zugkontrolle_gleis::weiche::kurve::Richtung,
     schalten_zeit: std::time::Duration,
     registry: &Rc<RefCell<Registry>>,
 ) -> Result<(), AktionsFehler> {
@@ -116,7 +116,7 @@ async fn kurven_weiche_aktion_ausführen(
 
 async fn dreiwege_weiche_aktion_ausführen(
     id: AnyId,
-    richtung: crate::weiche::dreiwege::Richtung,
+    richtung: zugkontrolle_gleis::weiche::dreiwege::Richtung,
     schalten_zeit: std::time::Duration,
     registry: &Rc<RefCell<Registry>>,
 ) -> Result<(), AktionsFehler> {
@@ -246,4 +246,5 @@ pub(super) fn plan_ausführen(
 }
 
 #[cfg(test)]
+#[path = "aktionen/test.rs"]
 mod test;

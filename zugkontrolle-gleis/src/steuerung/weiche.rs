@@ -79,7 +79,7 @@ impl<R: MitRichtung<R>> Steuerung<R> for R {
 
 impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
     /// Erhalte den Schaltzustand eines Richtungsanschlusses.
-    pub(crate) fn anschluss_fließend<R>(&self, richtung: &R) -> Fließend
+    pub fn anschluss_fließend<R>(&self, richtung: &R) -> Fließend
     where
         Anschlüsse: Nachschlagen<R, OutputAnschluss>,
     {
@@ -117,7 +117,7 @@ impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
         })
     }
 
-    pub(crate) fn schalten_start_mit<Richtung, Fehler>(
+    pub fn schalten_start_mit<Richtung, Fehler>(
         &mut self,
         neue_richtung: Richtung,
         schalten: impl FnOnce(&mut Anschlüsse, &Richtung) -> Result<(), Fehler>,
@@ -134,7 +134,7 @@ impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
         Ok(zurücksetzen)
     }
 
-    pub(crate) fn schalten_ende_mit<Richtung, Fehler>(
+    pub fn schalten_ende_mit<Richtung, Fehler>(
         &mut self,
         richtung: &Richtung,
         zurücksetzen: T::Zurücksetzen,

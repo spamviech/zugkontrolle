@@ -2,9 +2,9 @@
 
 use super::super::test::*;
 use super::*;
-use crate::steuerung::kontakt::Name as KontaktName;
 use std::{sync::mpsc, time::Duration};
 use zugkontrolle_anschluss::trigger::Trigger;
+use zugkontrolle_gleis::steuerung::kontakt::Name as KontaktName;
 use zugkontrolle_id::GleisId;
 
 #[test]
@@ -13,11 +13,12 @@ fn gleis_weichen_steuerung_hinzufügen_und_entfernen() {
     let lager = Arc::new(RwLock::new(lager()));
     let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
     let modell = Modell::starten(Arc::clone(&lager), gui_sender);
-    let id = GleisId::<crate::weiche::gerade::Weiche>::neu().expect("GleisId verfügbar");
+    let id =
+        GleisId::<zugkontrolle_gleis::weiche::gerade::Weiche>::neu().expect("GleisId verfügbar");
     let serialisiert = WeicheSerialisiert::neu(
         WeicheName("Weiche-Lifecycle".to_owned()),
-        crate::weiche::gerade::Richtung::Gerade,
-        crate::weiche::gerade::RichtungAnschlüsseSerialisiert {
+        zugkontrolle_gleis::weiche::gerade::Richtung::Gerade,
+        zugkontrolle_gleis::weiche::gerade::RichtungAnschlüsseSerialisiert {
             gerade: zugkontrolle_anschluss::OutputSerialisiert::Pin {
                 pin: 9,
                 polarität: zugkontrolle_anschluss::polarität::Polarität::Normal,
@@ -62,14 +63,15 @@ fn weichensteuerung_wird_bei_reservierungsfehler_wiederhergestellt() {
     let _sperre = sperre_pins();
     let lager = Arc::new(RwLock::new(lager()));
     let belegt = lager.write().reserviere_pin(11).expect("Pin für Fehlversuch reserviert");
-    let id = GleisId::<crate::weiche::gerade::Weiche>::neu().expect("GleisId verfügbar");
+    let id =
+        GleisId::<zugkontrolle_gleis::weiche::gerade::Weiche>::neu().expect("GleisId verfügbar");
     let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
     let modell = Modell::starten(Arc::clone(&lager), gui_sender);
     let serialisiert = |name: &str, gerade, kurve| {
         WeicheSerialisiert::neu(
             WeicheName(name.to_owned()),
-            crate::weiche::gerade::Richtung::Gerade,
-            crate::weiche::gerade::RichtungAnschlüsseSerialisiert {
+            zugkontrolle_gleis::weiche::gerade::Richtung::Gerade,
+            zugkontrolle_gleis::weiche::gerade::RichtungAnschlüsseSerialisiert {
                 gerade: zugkontrolle_anschluss::OutputSerialisiert::Pin {
                     pin: gerade,
                     polarität: zugkontrolle_anschluss::polarität::Polarität::Normal,
@@ -126,17 +128,18 @@ fn warten_auf_kontakt_trigger() {
     let mut lager = lager();
     let (anschluss, _warnung) = lager.reserviere_pin(4).expect("Input-Pin reserviert").als_input();
     let (sender, empfänger) = channel::unbounded();
+    let (level_sender, level_empfänger) = channel::unbounded();
     let gerät = Kontakt::neu(
         KontaktName("Kontakt".to_owned()),
         anschluss,
         Trigger::RisingEdge,
         Some(Level::Low),
-        sender.clone(),
+        level_sender,
     )
     .expect("Kontakt erstellt");
     let executor = LocalExecutor::new();
     let (gui_sender, gui_empfänger) = mpsc::channel();
-    executor.spawn(kontakt_task(gerät, empfänger, gui_sender)).detach();
+    executor.spawn(kontakt_task(gerät, empfänger, level_empfänger, gui_sender)).detach();
 
     smol::block_on(executor.run(async move {
         let (antwort_empfänger, antwort) = Antwort::neu();
@@ -178,7 +181,7 @@ fn gleis_kontakt_steuerung_hinzufügen_und_entfernen() {
     let lager = Arc::new(RwLock::new(lager));
     let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
     let modell = Modell::starten(Arc::clone(&lager), gui_sender);
-    let id = GleisId::<crate::gerade::Gerade>::neu().expect("GleisId verfügbar");
+    let id = GleisId::<zugkontrolle_gleis::gerade::Gerade>::neu().expect("GleisId verfügbar");
     let (empfänger, antwort) = Antwort::neu();
     modell
         .try_send(Befehl::GleisSteuerung {

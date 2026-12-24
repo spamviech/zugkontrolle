@@ -2,15 +2,15 @@
 
 use super::super::test::{einstellungen, lager, output, sperre_pins};
 use super::*;
-use crate::{
-    steuerung::geschwindigkeit::{Leiter, Mittelleiter},
-    weiche::gerade::{Richtung as WeichenRichtung, RichtungAnschlüsse},
-};
 use nonempty::NonEmpty;
 use parking_lot::RwLock;
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
+};
+use zugkontrolle_gleis::{
+    steuerung::geschwindigkeit::{Leiter, Mittelleiter},
+    weiche::gerade::{Richtung as WeichenRichtung, RichtungAnschlüsse},
 };
 
 #[test]
@@ -40,7 +40,7 @@ fn umdrehen_mittelleiter_reihenfolge_und_status() {
     let (gui_sender, gui_empfänger) = mpsc::channel();
     let sender = starte_geschwindigkeit_task(
         &executor,
-        crate::steuerung::geschwindigkeit::Name("Geschwindigkeit".to_owned()),
+        zugkontrolle_gleis::steuerung::geschwindigkeit::Name("Geschwindigkeit".to_owned()),
         gerät,
         gui_sender,
     );
@@ -316,7 +316,7 @@ fn abgebrochene_befehle_werden_übersprungen() {
 fn weiche_fehler_setzt_richtung_zurück() {
     let _sperre = sperre_pins();
     let mut gerät = Weiche::neu(
-        crate::steuerung::weiche::Name("Weiche".to_owned()),
+        zugkontrolle_gleis::steuerung::weiche::Name("Weiche".to_owned()),
         WeichenRichtung::Gerade,
         (),
     );
@@ -340,7 +340,7 @@ fn weiche_schalten_start_sleep_ende() {
     let _sperre = sperre_pins();
     let mut lager = lager();
     let gerät = Weiche::neu(
-        crate::steuerung::weiche::Name("Weiche".to_owned()),
+        zugkontrolle_gleis::steuerung::weiche::Name("Weiche".to_owned()),
         WeichenRichtung::Gerade,
         RichtungAnschlüsse { gerade: output(&mut lager, 19), kurve: output(&mut lager, 20) },
     );
@@ -348,7 +348,7 @@ fn weiche_schalten_start_sleep_ende() {
     let (gui_sender, gui_empfänger) = mpsc::channel();
     let sender = starte_weiche_task(
         &executor,
-        crate::steuerung::weiche::Name("Weiche".to_owned()),
+        zugkontrolle_gleis::steuerung::weiche::Name("Weiche".to_owned()),
         gerät,
         gui_sender,
     );
@@ -388,7 +388,7 @@ fn fahrtrichtung_zweileiter() {
     let mut richtung = output(&mut lager, 11);
     richtung.einstellen(Fließend::Fließend).expect("Richtung wird gesetzt");
     let gerät = Geschwindigkeit::neu(Leiter::Zweileiter(
-        crate::steuerung::geschwindigkeit::Zweileiter::KonstanteSpannung {
+        zugkontrolle_gleis::steuerung::geschwindigkeit::Zweileiter::KonstanteSpannung {
             geschwindigkeit: NonEmpty::singleton(output(&mut lager, 12)),
             letzter_wert: 0,
             fahrtrichtung: richtung,
@@ -469,7 +469,7 @@ fn abbrechen_während_weiche_schalten_gibt_pin_frei() {
     let _sperre = sperre_pins();
     let mut lager = lager();
     let gerät = Weiche::neu(
-        crate::steuerung::weiche::Name("Weiche".to_owned()),
+        zugkontrolle_gleis::steuerung::weiche::Name("Weiche".to_owned()),
         WeichenRichtung::Gerade,
         RichtungAnschlüsse { gerade: output(&mut lager, 21), kurve: output(&mut lager, 22) },
     );
@@ -477,7 +477,7 @@ fn abbrechen_während_weiche_schalten_gibt_pin_frei() {
     let (gui_sender, gui_empfänger) = mpsc::channel();
     let sender = starte_weiche_task(
         &executor,
-        crate::steuerung::weiche::Name("Weiche".to_owned()),
+        zugkontrolle_gleis::steuerung::weiche::Name("Weiche".to_owned()),
         gerät,
         gui_sender,
     );

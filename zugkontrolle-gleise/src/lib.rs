@@ -14,7 +14,6 @@ use iced::{
 use nonempty::NonEmpty;
 use zugkontrolle_argumente::ModusArgument;
 use zugkontrolle_gleis::{
-    modell::Ereignis,
     steuerung::{
         aktualisieren::Aktualisieren,
         geschwindigkeit::{self, Geschwindigkeit},
@@ -24,6 +23,7 @@ use zugkontrolle_gleis::{
     },
     zugtyp::Zugtyp,
 };
+use zugkontrolle_modell::Ereignis;
 use zugkontrolle_typen::{
     canvas::{Cache, Position},
     klick_quelle::KlickQuelle,

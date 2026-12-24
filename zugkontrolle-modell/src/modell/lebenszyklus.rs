@@ -217,9 +217,10 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
         return Ok(None);
     };
     let name = serialisiert.name.0.clone();
-    let (sender, empfänger) = channel::unbounded();
+    let (kontakt_sender, kontakt_empfänger) = channel::unbounded();
+    let (level_sender, level_empfänger) = channel::unbounded();
     let reserviert: Ergebnis<Kontakt> =
-        serialisiert.reserviere(&mut *lager.write(), anschlüsse, sender.clone(), &(), &mut ());
+        serialisiert.reserviere(&mut *lager.write(), anschlüsse, level_sender, &(), &mut ());
     match reserviert {
         Ergebnis::Wert { anschluss, anschlüsse: _ }
         | Ergebnis::WertMitWarnungen { anschluss, .. } => {
@@ -227,18 +228,25 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
                 .aktuelles_level_und_trigger()
                 .and_then(|(level, _trigger)| level)
                 .unwrap_or(Level::Low);
-            starte_kontakt_task(executor.as_ref(), anschluss, empfänger, gui_sender);
-            let _ = registry.borrow_mut().kontakte.insert(id, sender);
+            starte_kontakt_task(
+                executor.as_ref(),
+                anschluss,
+                kontakt_empfänger,
+                level_empfänger,
+                gui_sender,
+            );
+            let _ = registry.borrow_mut().kontakte.insert(id, kontakt_sender);
             Ok(Some(Status::Kontakt { name, level }))
         },
         Ergebnis::Fehler { fehler, anschlüsse } => {
             let mut meldung = format!("{fehler:?}");
             if let Some(alt_serialisiert) = alt_serialisiert {
-                let (alt_sender, alt_empfänger) = channel::unbounded();
+                let (alt_kontakt_sender, alt_kontakt_empfänger) = channel::unbounded();
+                let (alt_level_sender, alt_level_empfänger) = channel::unbounded();
                 match alt_serialisiert.reserviere(
                     &mut *lager.write(),
                     anschlüsse,
-                    alt_sender.clone(),
+                    alt_level_sender,
                     &(),
                     &mut (),
                 ) {
@@ -247,10 +255,11 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
                         starte_kontakt_task(
                             executor.as_ref(),
                             anschluss,
-                            alt_empfänger,
+                            alt_kontakt_empfänger,
+                            alt_level_empfänger,
                             gui_sender,
                         );
-                        let _ = registry.borrow_mut().kontakte.insert(id, alt_sender);
+                        let _ = registry.borrow_mut().kontakte.insert(id, alt_kontakt_sender);
                     },
                     Ergebnis::Fehler { fehler, .. } => {
                         meldung.push_str(&format!("; Wiederherstellen fehlgeschlagen: {fehler:?}"));
@@ -562,4 +571,5 @@ pub(super) async fn modell_schleife<Nachricht: Send + 'static>(
 }
 
 #[cfg(test)]
+#[path = "lebenszyklus/test.rs"]
 mod test;

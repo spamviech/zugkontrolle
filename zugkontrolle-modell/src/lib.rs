@@ -19,7 +19,7 @@ use zugkontrolle_anschluss::{
     polarität::Fließend,
 };
 
-use crate::{
+use zugkontrolle_gleis::{
     id::{AnyId, AnyIdSteuerungSerialisiert},
     steuerung::{
         geschwindigkeit::{
@@ -41,10 +41,13 @@ use crate::{
     },
 };
 
+#[path = "modell/aktionen.rs"]
 pub mod aktionen;
+#[path = "modell/lebenszyklus.rs"]
 pub mod lebenszyklus;
 
 #[cfg(test)]
+#[path = "modell/test.rs"]
 mod test;
 
 use lebenszyklus::modell_schleife;
@@ -222,9 +225,15 @@ pub enum KontaktBefehl {
 /// Registry für Geräte-Sender. Die Einträge besitzen keine Gerätehandles.
 #[derive(Debug)]
 enum WeicheSender {
-    Gerade(channel::Sender<WeicheBefehl<crate::weiche::gerade::Richtung, GeradeWeiche>>),
-    Kurve(channel::Sender<WeicheBefehl<crate::weiche::kurve::Richtung, KurvenWeiche>>),
-    Dreiwege(channel::Sender<WeicheBefehl<crate::weiche::dreiwege::Richtung, DreiwegeWeiche>>),
+    Gerade(
+        channel::Sender<WeicheBefehl<zugkontrolle_gleis::weiche::gerade::Richtung, GeradeWeiche>>,
+    ),
+    Kurve(channel::Sender<WeicheBefehl<zugkontrolle_gleis::weiche::kurve::Richtung, KurvenWeiche>>),
+    Dreiwege(
+        channel::Sender<
+            WeicheBefehl<zugkontrolle_gleis::weiche::dreiwege::Richtung, DreiwegeWeiche>,
+        >,
+    ),
 }
 
 #[derive(Debug, Default)]

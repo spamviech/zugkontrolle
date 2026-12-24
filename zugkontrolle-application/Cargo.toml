@@ -19,6 +19,7 @@ zugkontrolle-anschluss.workspace = true
 zugkontrolle-argumente.workspace = true
 zugkontrolle-gleis.workspace = true
 zugkontrolle-gleise.workspace = true
+zugkontrolle-modell.workspace = true
 zugkontrolle-id.workspace = true
 zugkontrolle-macros.workspace = true
 zugkontrolle-typen.workspace = true
