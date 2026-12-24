@@ -135,6 +135,27 @@ pub enum Ereignis {
     AusführungBeendet { id: AusführungsId, ergebnis: Result<(), AusführungsFehler> },
 }
 
+/// Hardware-Steuerungen, die beim Laden eines gespeicherten Zustands reserviert werden.
+#[derive(Debug, Default)]
+pub struct LadenDaten {
+    /// Geschwindigkeiten anhand ihres Namens.
+    pub geschwindigkeiten: Vec<(GeschwindigkeitName, GeschwindigkeitSerialisiert)>,
+    /// Streckenabschnitte mit optionaler zugeordneter Geschwindigkeit.
+    pub streckenabschnitte:
+        Vec<(StreckenabschnittName, StreckenabschnittSerialisiert, Option<GeschwindigkeitName>)>,
+    /// Steuerungen der Gleise anhand ihrer Laufzeit-Id.
+    pub gleis_steuerungen: Vec<AnyIdSteuerungSerialisiert>,
+}
+
+/// Ergebnis des Reservierens aller Hardware-Steuerungen beim Laden.
+#[derive(Debug, Default)]
+pub struct LadenErgebnis {
+    /// Erfolgreich reservierte Steuerungen und deren initiale Anzeigestatus.
+    pub status: Vec<Status>,
+    /// Fehler beim Reservieren einzelner Steuerungen.
+    pub fehler: Vec<String>,
+}
+
 /// Befehle an den Modell-Thread.
 pub enum Befehl {
     /// Eine neue Geschwindigkeit hinzufügen.
@@ -158,6 +179,13 @@ pub enum Befehl {
     GleisSteuerung {
         gleis: AnyIdSteuerungSerialisiert,
         antwort: Antwort<Result<Option<Status>, String>>,
+    },
+    /// Ersetze sämtliche registrierten Steuerungen durch den geladenen Zustand.
+    Laden {
+        /// Hardware-Beschreibungen des bereits im GUI deserialisierten Zustands.
+        daten: LadenDaten,
+        /// Initialstatus und Reservierungsfehler der geladenen Steuerungen.
+        antwort: Antwort<LadenErgebnis>,
     },
     /// Eine einzelne Id-basierte Aktion ausführen.
     AktionAusführen { id: AusführungsId, aktion: AktionMitIds, einstellungen: Einstellungen },

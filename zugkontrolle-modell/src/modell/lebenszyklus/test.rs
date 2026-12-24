@@ -2,10 +2,115 @@
 
 use super::super::test::*;
 use super::*;
+use crate::{LadenDaten, LadenErgebnis};
 use std::{sync::mpsc, time::Duration};
 use zugkontrolle_anschluss::trigger::Trigger;
-use zugkontrolle_gleis::steuerung::kontakt::Name as KontaktName;
+use zugkontrolle_gleis::steuerung::{
+    geschwindigkeit::{LeiterSerialisiert, MittelleiterSerialisiert},
+    kontakt::Name as KontaktName,
+    streckenabschnitt::StreckenabschnittSerialisiert,
+};
 use zugkontrolle_id::GleisId;
+
+#[test]
+fn geschwindigkeit_und_streckenabschnitt_hinzufügen_und_entfernen() {
+    let _sperre = sperre_pins();
+    let lager = Arc::new(RwLock::new(lager()));
+    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let modell = Modell::starten(Arc::clone(&lager), gui_sender);
+
+    let geschwindigkeit_name = GeschwindigkeitName("Modell-Geschwindigkeit".to_owned());
+    let geschwindigkeit = GeschwindigkeitSerialisiert {
+        leiter: LeiterSerialisiert::Mittelleiter(MittelleiterSerialisiert::default()),
+    };
+    let (empfänger, antwort) = Antwort::neu();
+    modell
+        .try_send(Befehl::GeschwindigkeitHinzufügen {
+            name: geschwindigkeit_name.clone(),
+            serialisiert: geschwindigkeit,
+            antwort,
+        })
+        .expect("Geschwindigkeit-Hinzufügen gesendet");
+    assert!(matches!(
+        smol::block_on(empfänger.recv()).expect("Geschwindigkeit-Hinzufügen Antwort"),
+        Ok(Status::Geschwindigkeit { name, wert: 0, .. }) if name == geschwindigkeit_name
+    ));
+
+    let streckenabschnitt_name = StreckenabschnittName("Modell-Streckenabschnitt".to_owned());
+    let serialisiert = StreckenabschnittSerialisiert::neu_serialisiert(
+        zugkontrolle_typen::farbe::Farbe::default(),
+        zugkontrolle_anschluss::OutputSerialisiert::Pin {
+            pin: 7,
+            polarität: zugkontrolle_anschluss::polarität::Polarität::Normal,
+        },
+    );
+    let (empfänger, antwort) = Antwort::neu();
+    modell
+        .try_send(Befehl::StreckenabschnittHinzufügen {
+            name: streckenabschnitt_name.clone(),
+            serialisiert,
+            geschwindigkeit: Some(geschwindigkeit_name.clone()),
+            antwort,
+        })
+        .expect("Streckenabschnitt-Hinzufügen gesendet");
+    assert!(matches!(
+        smol::block_on(empfänger.recv()).expect("Streckenabschnitt-Hinzufügen Antwort"),
+        Ok(Status::Streckenabschnitt { name, fließend: false }) if name == streckenabschnitt_name
+    ));
+
+    let (empfänger, antwort) = Antwort::neu();
+    modell
+        .try_send(Befehl::StreckenabschnittEntfernen { name: streckenabschnitt_name, antwort })
+        .expect("Streckenabschnitt-Entfernen gesendet");
+    assert!(smol::block_on(empfänger.recv()).expect("Streckenabschnitt-Entfernen Antwort").is_ok());
+
+    let (empfänger, antwort) = Antwort::neu();
+    modell
+        .try_send(Befehl::GeschwindigkeitEntfernen { name: geschwindigkeit_name, antwort })
+        .expect("Geschwindigkeit-Entfernen gesendet");
+    assert!(smol::block_on(empfänger.recv()).expect("Geschwindigkeit-Entfernen Antwort").is_ok());
+    let _pin_wieder_frei =
+        lager.write().reserviere_pin(7).expect("Streckenabschnitt-Pin freigegeben");
+}
+
+#[test]
+fn laden_ersetzt_hardware_und_gibt_alte_anschlüsse_frei() {
+    let _sperre = sperre_pins();
+    let lager = Arc::new(RwLock::new(lager()));
+    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let modell = Modell::starten(Arc::clone(&lager), gui_sender);
+    let daten = LadenDaten {
+        streckenabschnitte: vec![(
+            StreckenabschnittName("Geladen".to_owned()),
+            StreckenabschnittSerialisiert::neu_serialisiert(
+                zugkontrolle_typen::farbe::Farbe::default(),
+                zugkontrolle_anschluss::OutputSerialisiert::Pin {
+                    pin: 8,
+                    polarität: zugkontrolle_anschluss::polarität::Polarität::Normal,
+                },
+            ),
+            None,
+        )],
+        ..LadenDaten::default()
+    };
+    let (empfänger, antwort) = Antwort::<LadenErgebnis>::neu();
+    modell.try_send(Befehl::Laden { daten, antwort }).expect("Laden gesendet");
+    let geladen = smol::block_on(empfänger.recv()).expect("Laden Antwort");
+    assert!(geladen.fehler.is_empty());
+    assert!(matches!(
+        geladen.status.as_slice(),
+        [Status::Streckenabschnitt { name, fließend: false }] if name.0 == "Geladen"
+    ));
+
+    let (empfänger, antwort) = Antwort::neu();
+    modell
+        .try_send(Befehl::Laden { daten: LadenDaten::default(), antwort })
+        .expect("Leeren Zustand laden");
+    let geleert = smol::block_on(empfänger.recv()).expect("Leeren Antwort");
+    assert!(geleert.fehler.is_empty());
+    assert!(geleert.status.is_empty());
+    let _pin_frei = lager.write().reserviere_pin(8).expect("Alter Anschluss wurde freigegeben");
+}
 
 #[test]
 fn gleis_weichen_steuerung_hinzufügen_und_entfernen() {

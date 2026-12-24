@@ -347,6 +347,129 @@ where
     }
 }
 
+async fn hardware_entnehmen(registry: &Rc<RefCell<Registry>>) {
+    let (geschwindigkeiten, streckenabschnitte, weichen, kontakte) = {
+        let mut registry = registry.borrow_mut();
+        (
+            std::mem::take(&mut registry.geschwindigkeiten),
+            std::mem::take(&mut registry.streckenabschnitte),
+            std::mem::take(&mut registry.weichen),
+            std::mem::take(&mut registry.kontakte),
+        )
+    };
+
+    for (_name, sender) in geschwindigkeiten {
+        let (empfänger, antwort) = Antwort::neu();
+        if sender.send(GeschwindigkeitBefehl::Entnehmen { antwort }).await.is_ok() {
+            let _ = empfänger.recv().await;
+        }
+    }
+    for (_name, sender) in streckenabschnitte {
+        let (empfänger, antwort) = Antwort::neu();
+        if sender.send(StreckenabschnittBefehl::Entnehmen { antwort }).await.is_ok() {
+            let _ = empfänger.recv().await;
+        }
+    }
+    for (_id, sender) in weichen {
+        match sender {
+            WeicheSender::Gerade(sender) => {
+                let (empfänger, antwort) = Antwort::neu();
+                if sender.send(WeicheBefehl::Entnehmen { antwort }).await.is_ok() {
+                    let _ = empfänger.recv().await;
+                }
+            },
+            WeicheSender::Kurve(sender) => {
+                let (empfänger, antwort) = Antwort::neu();
+                if sender.send(WeicheBefehl::Entnehmen { antwort }).await.is_ok() {
+                    let _ = empfänger.recv().await;
+                }
+            },
+            WeicheSender::Dreiwege(sender) => {
+                let (empfänger, antwort) = Antwort::neu();
+                if sender.send(WeicheBefehl::Entnehmen { antwort }).await.is_ok() {
+                    let _ = empfänger.recv().await;
+                }
+            },
+        }
+    }
+    for (_id, sender) in kontakte {
+        let (empfänger, antwort) = Antwort::neu();
+        if sender.send(KontaktBefehl::Entnehmen { antwort }).await.is_ok() {
+            let _ = empfänger.recv().await;
+        }
+    }
+}
+
+async fn laden<Nachricht: From<Ereignis> + 'static>(
+    daten: LadenDaten,
+    antwort: Antwort<LadenErgebnis>,
+    registry: Rc<RefCell<Registry>>,
+    lager: Arc<RwLock<Lager>>,
+    executor: Rc<LocalExecutor<'static>>,
+    gui_sender: Sender<Nachricht>,
+) {
+    hardware_entnehmen(&registry).await;
+    let mut ergebnis = LadenErgebnis::default();
+
+    for (name, serialisiert) in daten.geschwindigkeiten {
+        let (empfänger, antwort) = Antwort::neu();
+        geschwindigkeit_hinzufügen(
+            name,
+            serialisiert,
+            antwort,
+            registry.clone(),
+            lager.clone(),
+            executor.clone(),
+            gui_sender.clone(),
+        )
+        .await;
+        match empfänger.recv().await {
+            Ok(Ok(status)) => ergebnis.status.push(status),
+            Ok(Err(fehler)) => ergebnis.fehler.push(fehler),
+            Err(fehler) => ergebnis.fehler.push(format!("Antwort fehlgeschlagen: {fehler}")),
+        }
+    }
+    for (name, serialisiert, geschwindigkeit) in daten.streckenabschnitte {
+        let (empfänger, antwort) = Antwort::neu();
+        streckenabschnitt_hinzufügen(
+            name,
+            serialisiert,
+            antwort,
+            registry.clone(),
+            lager.clone(),
+            executor.clone(),
+            gui_sender.clone(),
+        )
+        .await;
+        // Die Zuordnung zur Geschwindigkeit wird von der GUI-Kopie verwaltet.
+        let _ = geschwindigkeit;
+        match empfänger.recv().await {
+            Ok(Ok(status)) => ergebnis.status.push(status),
+            Ok(Err(fehler)) => ergebnis.fehler.push(fehler),
+            Err(fehler) => ergebnis.fehler.push(format!("Antwort fehlgeschlagen: {fehler}")),
+        }
+    }
+    for gleis in daten.gleis_steuerungen {
+        let (empfänger, antwort) = Antwort::neu();
+        gleis_steuerung_verarbeiten(
+            gleis,
+            antwort,
+            registry.clone(),
+            lager.clone(),
+            executor.clone(),
+            gui_sender.clone(),
+        )
+        .await;
+        match empfänger.recv().await {
+            Ok(Ok(Some(status))) => ergebnis.status.push(status),
+            Ok(Ok(None)) => {},
+            Ok(Err(fehler)) => ergebnis.fehler.push(fehler),
+            Err(fehler) => ergebnis.fehler.push(format!("Antwort fehlgeschlagen: {fehler}")),
+        }
+    }
+    let _ = antwort.beantworten(ergebnis);
+}
+
 async fn gleis_steuerung_verarbeiten<Nachricht: From<Ereignis> + 'static>(
     gleis: AnyIdSteuerungSerialisiert,
     antwort: Antwort<Result<Option<Status>, String>>,
@@ -516,6 +639,18 @@ pub(super) async fn modell_schleife<Nachricht: Send + 'static>(
                 executor_spawn
                     .spawn(gleis_steuerung_verarbeiten(
                         gleis,
+                        antwort,
+                        registry.clone(),
+                        lager.clone(),
+                        executor_spawn.clone(),
+                        gui_sender.clone(),
+                    ))
+                    .detach();
+            },
+            Befehl::Laden { daten, antwort } => {
+                executor_spawn
+                    .spawn(laden(
+                        daten,
                         antwort,
                         registry.clone(),
                         lager.clone(),
