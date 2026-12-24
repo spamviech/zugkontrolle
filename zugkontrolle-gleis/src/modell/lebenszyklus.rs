@@ -1,0 +1,497 @@
+//! Lebenszyklus von Geräten und die Befehls-Dispatcher-Schleife.
+
+use super::aktionen::{aktion_ausführen, plan_ausführen};
+use super::*;
+
+fn ausführung_fehler(fehler: AktionsFehler, index: usize) -> AusführungsFehler {
+    match fehler {
+        AktionsFehler::NameUnbekannt => AusführungsFehler::NameUnbekannt,
+        AktionsFehler::GleisNichtGefunden => AusführungsFehler::GleisNichtGefunden,
+        AktionsFehler::Gerät(fehler) => AusführungsFehler::Aktion { index, fehler },
+    }
+}
+
+fn starte_ausführung<Nachricht, Z>(
+    executor: &LocalExecutor<'_>,
+    tasks: Rc<RefCell<HashMap<AusführungsId, smol::Task<()>>>>,
+    id: AusführungsId,
+    gui_sender: Sender<Nachricht>,
+    fertig_sender: channel::Sender<AusführungsId>,
+    ausführung: Z,
+) where
+    Nachricht: From<Ereignis> + 'static,
+    Z: Future<Output = Result<(), AusführungsFehler>> + 'static,
+{
+    let task = executor.spawn(async move {
+        let ergebnis = ausführung.await;
+        let _ = gui_sender.send(Ereignis::AusführungBeendet { id, ergebnis }.into());
+        let _ = fertig_sender.send(id).await;
+    });
+    let _ = tasks.borrow_mut().insert(id, task);
+}
+
+async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
+    name: GeschwindigkeitName,
+    serialisiert: GeschwindigkeitSerialisiert,
+    antwort: Antwort<Result<Status, String>>,
+    registry: Rc<RefCell<Registry>>,
+    lager: Arc<RwLock<Lager>>,
+    executor: Rc<LocalExecutor<'static>>,
+    gui_sender: Sender<Nachricht>,
+) {
+    let alt = registry.borrow_mut().geschwindigkeiten.remove(&name);
+    let mut alt_serialisiert = None;
+    let anschlüsse = if let Some(sender) = alt {
+        let (empfänger, entnehmen) = Antwort::neu();
+        if sender.send(GeschwindigkeitBefehl::Entnehmen { antwort: entnehmen }).await.is_ok()
+            && let Ok(gerät) = empfänger.recv().await
+        {
+            alt_serialisiert = Some(gerät.serialisiere());
+            gerät.anschlüsse()
+        } else {
+            Anschlüsse::default()
+        }
+    } else {
+        Anschlüsse::default()
+    };
+    let reserviert = serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ());
+    let ergebnis = match reserviert {
+        Ergebnis::Wert { anschluss, anschlüsse: _ }
+        | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+            let status = Status::Geschwindigkeit {
+                name: name.clone(),
+                wert: anschluss.aktuelle_geschwindigkeit(),
+                fahrtrichtung: anschluss.aktuelle_fahrtrichtung(),
+            };
+            let sender =
+                starte_geschwindigkeit_task(executor.as_ref(), name.clone(), anschluss, gui_sender);
+            let _ = registry.borrow_mut().geschwindigkeiten.insert(name, sender);
+            Ok(status)
+        },
+        Ergebnis::Fehler { fehler, anschlüsse } => {
+            let mut meldung = format!("{fehler:?}");
+            if let Some(alt_serialisiert) = alt_serialisiert {
+                match alt_serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ())
+                {
+                    Ergebnis::Wert { anschluss, anschlüsse: _ }
+                    | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+                        let sender = starte_geschwindigkeit_task(
+                            executor.as_ref(),
+                            name.clone(),
+                            anschluss,
+                            gui_sender.clone(),
+                        );
+                        let _ = registry.borrow_mut().geschwindigkeiten.insert(name, sender);
+                    },
+                    Ergebnis::Fehler { fehler, anschlüsse: _ } => {
+                        meldung.push_str(&format!("; Wiederherstellen fehlgeschlagen: {fehler:?}"));
+                    },
+                }
+            }
+            Err(meldung)
+        },
+    };
+    let _ = antwort.beantworten(ergebnis);
+}
+
+async fn geschwindigkeit_entfernen(
+    registry: Rc<RefCell<Registry>>,
+    name: GeschwindigkeitName,
+    antwort: Antwort<Result<(), String>>,
+) {
+    let sender = registry.borrow_mut().geschwindigkeiten.remove(&name);
+    if let Some(sender) = sender {
+        let (empfänger, entnehmen) = Antwort::neu();
+        let _ = sender.send(GeschwindigkeitBefehl::Entnehmen { antwort: entnehmen }).await;
+        let _ = empfänger.recv().await;
+    }
+    let _ = antwort.beantworten(Ok(()));
+}
+
+async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
+    name: StreckenabschnittName,
+    serialisiert: StreckenabschnittSerialisiert,
+    antwort: Antwort<Result<Status, String>>,
+    registry: Rc<RefCell<Registry>>,
+    lager: Arc<RwLock<Lager>>,
+    executor: Rc<LocalExecutor<'static>>,
+    gui_sender: Sender<Nachricht>,
+) {
+    let alt = registry.borrow_mut().streckenabschnitte.remove(&name);
+    let mut alt_serialisiert = None;
+    let anschlüsse = if let Some(sender) = alt {
+        let (empfänger, entnehmen) = Antwort::neu();
+        if sender.send(StreckenabschnittBefehl::Entnehmen { antwort: entnehmen }).await.is_ok()
+            && let Ok(gerät) = empfänger.recv().await
+        {
+            alt_serialisiert = Some(gerät.serialisiere());
+            gerät.anschlüsse()
+        } else {
+            Anschlüsse::default()
+        }
+    } else {
+        Anschlüsse::default()
+    };
+    let reserviert = serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ());
+    let ergebnis = match reserviert {
+        Ergebnis::Wert { anschluss, anschlüsse: _ }
+        | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+            let status = Status::Streckenabschnitt {
+                name: name.clone(),
+                fließend: anschluss.fließend() == Fließend::Fließend,
+            };
+            let sender = starte_streckenabschnitt_task(
+                executor.as_ref(),
+                name.clone(),
+                anschluss,
+                gui_sender,
+            );
+            let _ = registry.borrow_mut().streckenabschnitte.insert(name, sender);
+            Ok(status)
+        },
+        Ergebnis::Fehler { fehler, anschlüsse } => {
+            let mut meldung = format!("{fehler:?}");
+            if let Some(alt_serialisiert) = alt_serialisiert {
+                match alt_serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ())
+                {
+                    Ergebnis::Wert { anschluss, anschlüsse: _ }
+                    | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+                        let sender = starte_streckenabschnitt_task(
+                            executor.as_ref(),
+                            name.clone(),
+                            anschluss,
+                            gui_sender.clone(),
+                        );
+                        let _ = registry.borrow_mut().streckenabschnitte.insert(name, sender);
+                    },
+                    Ergebnis::Fehler { fehler, anschlüsse: _ } => {
+                        meldung.push_str(&format!("; Wiederherstellen fehlgeschlagen: {fehler:?}"));
+                    },
+                }
+            }
+            Err(meldung)
+        },
+    };
+    let _ = antwort.beantworten(ergebnis);
+}
+
+async fn streckenabschnitt_entfernen(
+    registry: Rc<RefCell<Registry>>,
+    name: StreckenabschnittName,
+    antwort: Antwort<Result<(), String>>,
+) {
+    let sender = registry.borrow_mut().streckenabschnitte.remove(&name);
+    if let Some(sender) = sender {
+        let (empfänger, entnehmen) = Antwort::neu();
+        let _ = sender.send(StreckenabschnittBefehl::Entnehmen { antwort: entnehmen }).await;
+        let _ = empfänger.recv().await;
+    }
+    let _ = antwort.beantworten(Ok(()));
+}
+
+async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
+    id: AnyId,
+    serialisiert: Option<KontaktSerialisiert>,
+    registry: Rc<RefCell<Registry>>,
+    lager: Arc<RwLock<Lager>>,
+    executor: Rc<LocalExecutor<'static>>,
+    gui_sender: Sender<Nachricht>,
+) -> Result<Status, String> {
+    let alt = registry.borrow_mut().kontakte.remove(&id);
+    let mut alt_serialisiert = None;
+    let anschlüsse = if let Some(sender) = alt {
+        let (empfänger, entnehmen) = Antwort::neu();
+        sender
+            .send(KontaktBefehl::Entnehmen { antwort: entnehmen })
+            .await
+            .map_err(|_| "Kontakt-Task wurde beendet".to_owned())?;
+        let gerät =
+            empfänger.recv().await.map_err(|_| "Kontakt-Task hat nicht geantwortet".to_owned())?;
+        alt_serialisiert = Some(gerät.serialisiere());
+        gerät.anschlüsse()
+    } else {
+        Anschlüsse::default()
+    };
+
+    let Some(serialisiert) = serialisiert else {
+        return Ok(Status::Kontakt { name: String::new(), level: Level::Low });
+    };
+    let name = serialisiert.name.0.clone();
+    let (sender, empfänger) = channel::unbounded();
+    let reserviert: Ergebnis<Kontakt> =
+        serialisiert.reserviere(&mut *lager.write(), anschlüsse, sender.clone(), &(), &mut ());
+    match reserviert {
+        Ergebnis::Wert { anschluss, anschlüsse: _ }
+        | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+            let level = anschluss
+                .aktuelles_level_und_trigger()
+                .and_then(|(level, _trigger)| level)
+                .unwrap_or(Level::Low);
+            starte_kontakt_task(executor.as_ref(), anschluss, empfänger, gui_sender);
+            let _ = registry.borrow_mut().kontakte.insert(id, sender);
+            Ok(Status::Kontakt { name, level })
+        },
+        Ergebnis::Fehler { fehler, anschlüsse } => {
+            let mut meldung = format!("{fehler:?}");
+            if let Some(alt_serialisiert) = alt_serialisiert {
+                let (alt_sender, alt_empfänger) = channel::unbounded();
+                match alt_serialisiert.reserviere(
+                    &mut *lager.write(),
+                    anschlüsse,
+                    alt_sender.clone(),
+                    &(),
+                    &mut (),
+                ) {
+                    Ergebnis::Wert { anschluss, .. }
+                    | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+                        starte_kontakt_task(
+                            executor.as_ref(),
+                            anschluss,
+                            alt_empfänger,
+                            gui_sender,
+                        );
+                        let _ = registry.borrow_mut().kontakte.insert(id, alt_sender);
+                    },
+                    Ergebnis::Fehler { fehler, .. } => {
+                        meldung.push_str(&format!("; Wiederherstellen fehlgeschlagen: {fehler:?}"));
+                    },
+                }
+            }
+            Err(meldung)
+        },
+    }
+}
+
+async fn gleis_steuerung_entfernen(registry: Rc<RefCell<Registry>>, gleis_id: AnyId) -> Status {
+    let kontakt = registry.borrow_mut().kontakte.remove(&gleis_id);
+    if let Some(sender) = kontakt {
+        let (empfänger, entnehmen) = Antwort::neu();
+        let _ = sender.send(KontaktBefehl::Entnehmen { antwort: entnehmen }).await;
+        let _ = empfänger.recv().await;
+    }
+    let weiche = registry.borrow_mut().weichen.remove(&gleis_id);
+    match weiche {
+        Some(WeicheSender::Gerade(sender)) => {
+            let (empfänger, entnehmen) = Antwort::neu();
+            if sender.send(WeicheBefehl::Entnehmen { antwort: entnehmen }).await.is_ok() {
+                let _ = empfänger.recv().await;
+            }
+        },
+        Some(WeicheSender::Kurve(sender)) => {
+            let (empfänger, entnehmen) = Antwort::neu();
+            if sender.send(WeicheBefehl::Entnehmen { antwort: entnehmen }).await.is_ok() {
+                let _ = empfänger.recv().await;
+            }
+        },
+        Some(WeicheSender::Dreiwege(sender)) => {
+            let (empfänger, entnehmen) = Antwort::neu();
+            if sender.send(WeicheBefehl::Entnehmen { antwort: entnehmen }).await.is_ok() {
+                let _ = empfänger.recv().await;
+            }
+        },
+        None => {},
+    }
+    Status::Kontakt { name: String::new(), level: Level::Low }
+}
+
+async fn gleis_steuerung_verarbeiten<Nachricht: From<Ereignis> + 'static>(
+    gleis: AnyIdSteuerungSerialisiert,
+    antwort: Antwort<Result<Status, String>>,
+    registry: Rc<RefCell<Registry>>,
+    lager: Arc<RwLock<Lager>>,
+    executor: Rc<LocalExecutor<'static>>,
+    gui_sender: Sender<Nachricht>,
+) {
+    let ergebnis = match gleis {
+        AnyIdSteuerungSerialisiert::Gerade(id, serialisiert) => {
+            kontakt_steuerung_aktualisieren(
+                AnyId::from(id),
+                serialisiert,
+                registry,
+                lager,
+                executor,
+                gui_sender,
+            )
+            .await
+        },
+        AnyIdSteuerungSerialisiert::Kurve(id, serialisiert) => {
+            kontakt_steuerung_aktualisieren(
+                AnyId::from(id),
+                serialisiert,
+                registry,
+                lager,
+                executor,
+                gui_sender,
+            )
+            .await
+        },
+        AnyIdSteuerungSerialisiert::Weiche(id, serialisiert) => {
+            if serialisiert.is_some() {
+                Err("Weichensteuerungen sind noch nicht implementiert".to_owned())
+            } else {
+                Ok(gleis_steuerung_entfernen(registry, AnyId::from(id)).await)
+            }
+        },
+        AnyIdSteuerungSerialisiert::KurvenWeiche(id, serialisiert) => {
+            if serialisiert.is_some() {
+                Err("Weichensteuerungen sind noch nicht implementiert".to_owned())
+            } else {
+                Ok(gleis_steuerung_entfernen(registry, AnyId::from(id)).await)
+            }
+        },
+        AnyIdSteuerungSerialisiert::DreiwegeWeiche(id, serialisiert) => {
+            if serialisiert.is_some() {
+                Err("Weichensteuerungen sind noch nicht implementiert".to_owned())
+            } else {
+                Ok(gleis_steuerung_entfernen(registry, AnyId::from(id)).await)
+            }
+        },
+        AnyIdSteuerungSerialisiert::SKurvenWeiche(id, serialisiert) => {
+            if serialisiert.is_some() {
+                Err("Weichensteuerungen sind noch nicht implementiert".to_owned())
+            } else {
+                Ok(gleis_steuerung_entfernen(registry, AnyId::from(id)).await)
+            }
+        },
+        AnyIdSteuerungSerialisiert::Kreuzung(id, serialisiert) => {
+            if serialisiert.is_some() {
+                Err("Weichensteuerungen sind noch nicht implementiert".to_owned())
+            } else {
+                Ok(gleis_steuerung_entfernen(registry, AnyId::from(id)).await)
+            }
+        },
+    };
+    let _ = antwort.beantworten(ergebnis);
+}
+
+pub(super) async fn modell_schleife<Nachricht: Send + 'static>(
+    receiver: channel::Receiver<Befehl>,
+    lager: Arc<RwLock<Lager>>,
+    gui_sender: Sender<Nachricht>,
+    executor: Rc<LocalExecutor<'static>>,
+) where
+    Nachricht: From<Ereignis>,
+{
+    let registry = Rc::new(RefCell::new(Registry::default()));
+    let tasks: Rc<RefCell<HashMap<AusführungsId, smol::Task<()>>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let (fertig_sender, fertig_empfänger) = channel::unbounded::<AusführungsId>();
+    let executor_spawn = executor;
+    let _fertig_sender = fertig_sender;
+    loop {
+        let eingabe =
+            smol::future::race(async { either::Either::Left(receiver.recv().await) }, async {
+                either::Either::Right(fertig_empfänger.recv().await)
+            })
+            .await;
+        let befehl = match eingabe {
+            either::Either::Left(Ok(befehl)) => befehl,
+            either::Either::Left(Err(_)) => break,
+            either::Either::Right(Ok(id)) => {
+                let _ = tasks.borrow_mut().remove(&id);
+                continue;
+            },
+            either::Either::Right(Err(_)) => break,
+        };
+        match befehl {
+            Befehl::GeschwindigkeitHinzufügen { name, serialisiert, antwort } => {
+                executor_spawn
+                    .spawn(geschwindigkeit_hinzufügen(
+                        name,
+                        serialisiert,
+                        antwort,
+                        registry.clone(),
+                        lager.clone(),
+                        executor_spawn.clone(),
+                        gui_sender.clone(),
+                    ))
+                    .detach();
+            },
+            Befehl::GeschwindigkeitEntfernen { name, antwort } => {
+                executor_spawn
+                    .spawn(geschwindigkeit_entfernen(registry.clone(), name, antwort))
+                    .detach();
+            },
+            Befehl::StreckenabschnittHinzufügen {
+                name,
+                serialisiert,
+                geschwindigkeit: _,
+                antwort,
+            } => {
+                executor_spawn
+                    .spawn(streckenabschnitt_hinzufügen(
+                        name,
+                        serialisiert,
+                        antwort,
+                        registry.clone(),
+                        lager.clone(),
+                        executor_spawn.clone(),
+                        gui_sender.clone(),
+                    ))
+                    .detach();
+            },
+            Befehl::StreckenabschnittEntfernen { name, antwort } => {
+                executor_spawn
+                    .spawn(streckenabschnitt_entfernen(registry.clone(), name, antwort))
+                    .detach();
+            },
+            Befehl::GleisSteuerung { gleis, antwort } => {
+                executor_spawn
+                    .spawn(gleis_steuerung_verarbeiten(
+                        gleis,
+                        antwort,
+                        registry.clone(),
+                        lager.clone(),
+                        executor_spawn.clone(),
+                        gui_sender.clone(),
+                    ))
+                    .detach();
+            },
+            Befehl::Abbrechen(id) => {
+                if let Some(task) = tasks.borrow_mut().remove(&id) {
+                    drop(task);
+                    let _ = gui_sender.send(
+                        Ereignis::AusführungBeendet {
+                            id,
+                            ergebnis: Err(AusführungsFehler::Abgebrochen),
+                        }
+                        .into(),
+                    );
+                }
+            },
+            Befehl::AktionAusführen { id, aktion, einstellungen } => {
+                let registry = registry.clone();
+                starte_ausführung(
+                    executor_spawn.as_ref(),
+                    tasks.clone(),
+                    id,
+                    gui_sender.clone(),
+                    _fertig_sender.clone(),
+                    async move {
+                        aktion_ausführen(aktion, einstellungen, registry)
+                            .await
+                            .map_err(|fehler| ausführung_fehler(fehler, 0))
+                    },
+                );
+            },
+            Befehl::PlanAusführen { id, plan, einstellungen } => {
+                let registry = registry.clone();
+                starte_ausführung(
+                    executor_spawn.as_ref(),
+                    tasks.clone(),
+                    id,
+                    gui_sender.clone(),
+                    _fertig_sender.clone(),
+                    async move {
+                        plan_ausführen(plan, einstellungen, registry)
+                            .await
+                            .map_err(|(index, fehler)| ausführung_fehler(fehler, index))
+                    },
+                );
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod test;
