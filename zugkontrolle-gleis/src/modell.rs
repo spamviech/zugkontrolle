@@ -30,8 +30,8 @@ use crate::{
         plan::{
             AktionEnum, AktionGeschwindigkeit, AktionMitIds, AktionSchalten,
             AktionStreckenabschnitt, AktionWarten, AnyAktionSchalten, DreiwegeWeiche,
-            Einstellungen, GeradeWeiche, GeradeWeicheId, KontaktId, KurvenWeiche, PlanEnum,
-            PlanMitIds,
+            Einstellungen, GeradeWeiche, GeradeWeicheId, KontaktId, KurvenWeiche, LaufzeitIds,
+            PlanEnum, PlanIds, PlanMitIds,
         },
         streckenabschnitt::{
             Name as StreckenabschnittName, Streckenabschnitt, StreckenabschnittSerialisiert,
@@ -530,6 +530,186 @@ async fn befehl_senden<T>(
     empfänger.recv().await.map_err(|_| "Geräte-Task hat nicht geantwortet".to_owned())?
 }
 
+async fn geschwindigkeit_aktion_ausführen(
+    aktion: AktionGeschwindigkeit<GeschwindigkeitName>,
+    einstellungen: Einstellungen,
+    registry: &Rc<RefCell<Registry>>,
+) -> Result<(), String> {
+    let name = match &aktion {
+        AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit, .. }
+        | AktionGeschwindigkeit::Umdrehen { geschwindigkeit }
+        | AktionGeschwindigkeit::Fahrtrichtung { geschwindigkeit, .. } => geschwindigkeit,
+    };
+    let sender = registry
+        .borrow()
+        .geschwindigkeiten
+        .get(name)
+        .cloned()
+        .ok_or_else(|| "NameUnbekannt".to_owned())?;
+    match aktion {
+        AktionGeschwindigkeit::Geschwindigkeit { wert, .. } => {
+            befehl_senden(&sender, |antwort| GeschwindigkeitBefehl::Setzen {
+                wert,
+                einstellungen,
+                antwort,
+            })
+            .await
+        },
+        AktionGeschwindigkeit::Umdrehen { .. } => {
+            befehl_senden(&sender, |antwort| GeschwindigkeitBefehl::Umdrehen {
+                einstellungen,
+                antwort,
+            })
+            .await
+        },
+        AktionGeschwindigkeit::Fahrtrichtung { fahrtrichtung, .. } => {
+            befehl_senden(&sender, |antwort| GeschwindigkeitBefehl::Fahrtrichtung {
+                neu: fahrtrichtung,
+                einstellungen,
+                antwort,
+            })
+            .await
+        },
+    }
+}
+
+async fn streckenabschnitt_aktion_ausführen(
+    aktion: AktionStreckenabschnitt<StreckenabschnittName>,
+    registry: &Rc<RefCell<Registry>>,
+) -> Result<(), String> {
+    let AktionStreckenabschnitt::Strom { streckenabschnitt, fließend } = aktion;
+    let sender = registry
+        .borrow()
+        .streckenabschnitte
+        .get(&streckenabschnitt)
+        .cloned()
+        .ok_or_else(|| "NameUnbekannt".to_owned())?;
+    befehl_senden(&sender, |antwort| StreckenabschnittBefehl::Strom {
+        fließend: fließend == Fließend::Fließend,
+        antwort,
+    })
+    .await
+}
+
+async fn gerade_weiche_aktion_ausführen(
+    id: AnyId,
+    richtung: crate::weiche::gerade::Richtung,
+    schalten_zeit: std::time::Duration,
+    registry: &Rc<RefCell<Registry>>,
+) -> Result<(), String> {
+    let sender = {
+        let registry = registry.borrow();
+        let Some(WeicheSender::Gerade(sender)) = registry.weichen.get(&id) else {
+            return Err("GleisNichtGefunden".to_owned());
+        };
+        sender.clone()
+    };
+    befehl_senden(&sender, |antwort| WeicheBefehl::Schalten { richtung, schalten_zeit, antwort })
+        .await
+}
+
+async fn kurven_weiche_aktion_ausführen(
+    id: AnyId,
+    richtung: crate::weiche::kurve::Richtung,
+    schalten_zeit: std::time::Duration,
+    registry: &Rc<RefCell<Registry>>,
+) -> Result<(), String> {
+    let sender = {
+        let registry = registry.borrow();
+        let Some(WeicheSender::Kurve(sender)) = registry.weichen.get(&id) else {
+            return Err("GleisNichtGefunden".to_owned());
+        };
+        sender.clone()
+    };
+    befehl_senden(&sender, |antwort| WeicheBefehl::Schalten { richtung, schalten_zeit, antwort })
+        .await
+}
+
+async fn dreiwege_weiche_aktion_ausführen(
+    id: AnyId,
+    richtung: crate::weiche::dreiwege::Richtung,
+    schalten_zeit: std::time::Duration,
+    registry: &Rc<RefCell<Registry>>,
+) -> Result<(), String> {
+    let sender = {
+        let registry = registry.borrow();
+        let Some(WeicheSender::Dreiwege(sender)) = registry.weichen.get(&id) else {
+            return Err("GleisNichtGefunden".to_owned());
+        };
+        sender.clone()
+    };
+    befehl_senden(&sender, |antwort| WeicheBefehl::Schalten { richtung, schalten_zeit, antwort })
+        .await
+}
+
+async fn weiche_aktion_ausführen(
+    aktion: AnyAktionSchalten<
+        <LaufzeitIds as PlanIds>::GeradeWeiche,
+        <LaufzeitIds as PlanIds>::KurvenWeiche,
+        <LaufzeitIds as PlanIds>::DreiwegeWeiche,
+    >,
+    schalten_zeit: std::time::Duration,
+    registry: &Rc<RefCell<Registry>>,
+) -> Result<(), String> {
+    match aktion {
+        AnyAktionSchalten::SchalteGerade(AktionSchalten { weiche, richtung }) => {
+            let id = match weiche {
+                GeradeWeicheId::Weiche(id) => AnyId::from(id),
+                GeradeWeicheId::SKurvenWeiche(id) => AnyId::from(id),
+                GeradeWeicheId::Kreuzung(id) => AnyId::from(id),
+            };
+            gerade_weiche_aktion_ausführen(id, richtung, schalten_zeit, registry).await
+        },
+        AnyAktionSchalten::SchalteKurve(AktionSchalten { weiche, richtung }) => {
+            kurven_weiche_aktion_ausführen(AnyId::from(weiche), richtung, schalten_zeit, registry)
+                .await
+        },
+        AnyAktionSchalten::SchalteDreiwege(AktionSchalten { weiche, richtung }) => {
+            dreiwege_weiche_aktion_ausführen(
+                AnyId::from(weiche),
+                richtung,
+                schalten_zeit,
+                registry,
+            )
+            .await
+        },
+    }
+}
+
+async fn warten_aktion_ausführen(
+    aktion: AktionWarten<<LaufzeitIds as PlanIds>::Kontakt>,
+    registry: &Rc<RefCell<Registry>>,
+) -> Result<(), String> {
+    match aktion {
+        AktionWarten::WartenAuf { kontakt } => {
+            let id = match kontakt {
+                KontaktId::Gerade(id) => AnyId::from(id),
+                KontaktId::Kurve(id) => AnyId::from(id),
+            };
+            let sender = registry
+                .borrow()
+                .kontakte
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| "GleisNichtGefunden".to_owned())?;
+            let (empfänger, antwort) = Antwort::neu();
+            sender
+                .send(KontaktBefehl::Warten { antwort })
+                .await
+                .map_err(|_| "Kontakt-Task wurde beendet".to_owned())?;
+            empfänger
+                .recv()
+                .await
+                .map(|_| ())
+                .map_err(|_| "Kontakt-Task hat nicht geantwortet".to_owned())
+        },
+        AktionWarten::WartenFür { zeit } => {
+            Timer::after(zeit).await;
+            Ok(())
+        },
+    }
+}
+
 /// Führe eine Aktion über die registrierten Geräte-Queues aus.
 async fn aktion_ausführen(
     aktion: AktionMitIds,
@@ -537,142 +717,16 @@ async fn aktion_ausführen(
     registry: Rc<RefCell<Registry>>,
 ) -> Result<(), String> {
     match aktion {
-        AktionEnum::Geschwindigkeit(aktion) => match aktion {
-            AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit, wert } => {
-                let sender = registry
-                    .borrow()
-                    .geschwindigkeiten
-                    .get(&geschwindigkeit)
-                    .cloned()
-                    .ok_or_else(|| "NameUnbekannt".to_owned())?;
-                befehl_senden(&sender, |antwort| GeschwindigkeitBefehl::Setzen {
-                    wert,
-                    einstellungen,
-                    antwort,
-                })
-                .await
-            },
-            AktionGeschwindigkeit::Umdrehen { geschwindigkeit } => {
-                let sender = registry
-                    .borrow()
-                    .geschwindigkeiten
-                    .get(&geschwindigkeit)
-                    .cloned()
-                    .ok_or_else(|| "NameUnbekannt".to_owned())?;
-                befehl_senden(&sender, |antwort| GeschwindigkeitBefehl::Umdrehen {
-                    einstellungen,
-                    antwort,
-                })
-                .await
-            },
-            AktionGeschwindigkeit::Fahrtrichtung { geschwindigkeit, fahrtrichtung } => {
-                let sender = registry
-                    .borrow()
-                    .geschwindigkeiten
-                    .get(&geschwindigkeit)
-                    .cloned()
-                    .ok_or_else(|| "NameUnbekannt".to_owned())?;
-                befehl_senden(&sender, |antwort| GeschwindigkeitBefehl::Fahrtrichtung {
-                    neu: fahrtrichtung,
-                    einstellungen,
-                    antwort,
-                })
-                .await
-            },
+        AktionEnum::Geschwindigkeit(aktion) => {
+            geschwindigkeit_aktion_ausführen(aktion, einstellungen, &registry).await
         },
         AktionEnum::Streckenabschnitt(aktion) => {
-            let AktionStreckenabschnitt::Strom { streckenabschnitt, fließend } = aktion;
-            let sender = registry
-                .borrow()
-                .streckenabschnitte
-                .get(&streckenabschnitt)
-                .cloned()
-                .ok_or_else(|| "NameUnbekannt".to_owned())?;
-            befehl_senden(&sender, |antwort| StreckenabschnittBefehl::Strom {
-                fließend: fließend == Fließend::Fließend,
-                antwort,
-            })
-            .await
+            streckenabschnitt_aktion_ausführen(aktion, &registry).await
         },
-        AktionEnum::Schalten(aktion) => match aktion {
-            AnyAktionSchalten::SchalteGerade(AktionSchalten { weiche, richtung }) => {
-                let id = match weiche {
-                    GeradeWeicheId::Weiche(id) => AnyId::from(id),
-                    GeradeWeicheId::SKurvenWeiche(id) => AnyId::from(id),
-                    GeradeWeicheId::Kreuzung(id) => AnyId::from(id),
-                };
-                let registry = registry.borrow();
-                let Some(WeicheSender::Gerade(sender)) = registry.weichen.get(&id) else {
-                    return Err("GleisNichtGefunden".to_owned());
-                };
-                let sender = sender.clone();
-                drop(registry);
-                befehl_senden(&sender, |antwort| WeicheBefehl::Schalten {
-                    richtung,
-                    schalten_zeit: einstellungen.schalten_zeit,
-                    antwort,
-                })
-                .await
-            },
-            AnyAktionSchalten::SchalteKurve(AktionSchalten { weiche, richtung }) => {
-                let id = AnyId::from(weiche);
-                let registry = registry.borrow();
-                let Some(WeicheSender::Kurve(sender)) = registry.weichen.get(&id) else {
-                    return Err("GleisNichtGefunden".to_owned());
-                };
-                let sender = sender.clone();
-                drop(registry);
-                befehl_senden(&sender, |antwort| WeicheBefehl::Schalten {
-                    richtung,
-                    schalten_zeit: einstellungen.schalten_zeit,
-                    antwort,
-                })
-                .await
-            },
-            AnyAktionSchalten::SchalteDreiwege(AktionSchalten { weiche, richtung }) => {
-                let id = AnyId::from(weiche);
-                let registry = registry.borrow();
-                let Some(WeicheSender::Dreiwege(sender)) = registry.weichen.get(&id) else {
-                    return Err("GleisNichtGefunden".to_owned());
-                };
-                let sender = sender.clone();
-                drop(registry);
-                befehl_senden(&sender, |antwort| WeicheBefehl::Schalten {
-                    richtung,
-                    schalten_zeit: einstellungen.schalten_zeit,
-                    antwort,
-                })
-                .await
-            },
+        AktionEnum::Schalten(aktion) => {
+            weiche_aktion_ausführen(aktion, einstellungen.schalten_zeit, &registry).await
         },
-        AktionEnum::Warten(aktion) => match aktion {
-            AktionWarten::WartenAuf { kontakt } => {
-                let id = match kontakt {
-                    KontaktId::Gerade(id) => AnyId::from(id),
-                    KontaktId::Kurve(id) => AnyId::from(id),
-                };
-                let sender = registry
-                    .borrow()
-                    .kontakte
-                    .get(&id)
-                    .cloned()
-                    .ok_or_else(|| "GleisNichtGefunden".to_owned())?;
-                let (empfänger, antwort) = Antwort::neu();
-                sender
-                    .send(KontaktBefehl::Warten { antwort })
-                    .await
-                    .map_err(|_| "Kontakt-Task wurde beendet".to_owned())?;
-                empfänger
-                    .recv()
-                    .await
-                    .map(|_| ())
-                    .map_err(|_| "Kontakt-Task hat nicht geantwortet".to_owned())
-            },
-            AktionWarten::WartenFür { zeit } => {
-                Timer::after(zeit).await;
-                Ok(())
-            },
-        },
+        AktionEnum::Warten(aktion) => warten_aktion_ausführen(aktion, &registry).await,
         AktionEnum::Ausführen(plan) => plan_ausführen(plan, einstellungen, registry)
             .await
             .map_err(|(index, fehler)| format!("Aktion {index}: {fehler}")),
@@ -733,9 +787,304 @@ impl Drop for ModellHandle {
     }
 }
 
-#[cfg(test)]
-#[path = "modell/test.rs"]
-mod test;
+fn ausführung_fehler(fehler: String, index: usize) -> AusführungsFehler {
+    match fehler.as_str() {
+        "NameUnbekannt" => AusführungsFehler::NameUnbekannt,
+        "GleisNichtGefunden" => AusführungsFehler::GleisNichtGefunden,
+        _ => AusführungsFehler::Aktion { index, fehler },
+    }
+}
+
+fn starte_ausführung<Nachricht, Z>(
+    executor: &LocalExecutor<'_>,
+    tasks: Rc<RefCell<HashMap<AusführungsId, smol::Task<()>>>>,
+    id: AusführungsId,
+    gui_sender: Sender<Nachricht>,
+    fertig_sender: channel::Sender<AusführungsId>,
+    ausführung: Z,
+) where
+    Nachricht: From<Ereignis> + 'static,
+    Z: Future<Output = Result<(), AusführungsFehler>> + 'static,
+{
+    let task = executor.spawn(async move {
+        let ergebnis = ausführung.await;
+        let _ = gui_sender.send(Ereignis::AusführungBeendet { id, ergebnis }.into());
+        let _ = fertig_sender.send(id).await;
+    });
+    let _ = tasks.borrow_mut().insert(id, task);
+}
+
+async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
+    name: GeschwindigkeitName,
+    serialisiert: GeschwindigkeitSerialisiert,
+    antwort: Antwort<Result<Status, String>>,
+    registry: Rc<RefCell<Registry>>,
+    lager: Arc<RwLock<Lager>>,
+    executor: Rc<LocalExecutor<'static>>,
+    gui_sender: Sender<Nachricht>,
+) {
+    let alt = registry.borrow().geschwindigkeiten.get(&name).cloned();
+    let anschlüsse = if let Some(sender) = alt {
+        let (empfänger, entnehmen) = Antwort::neu();
+        if sender.send(GeschwindigkeitBefehl::Entnehmen { antwort: entnehmen }).await.is_ok()
+            && let Ok(gerät) = empfänger.recv().await
+        {
+            gerät.anschlüsse()
+        } else {
+            Anschlüsse::default()
+        }
+    } else {
+        Anschlüsse::default()
+    };
+    let reserviert = serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ());
+    let ergebnis = match reserviert {
+        Ergebnis::Wert { anschluss, anschlüsse: _ }
+        | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+            let status = Status::Geschwindigkeit {
+                name: name.clone(),
+                wert: anschluss.aktuelle_geschwindigkeit(),
+                fahrtrichtung: anschluss.aktuelle_fahrtrichtung(),
+            };
+            let sender =
+                starte_geschwindigkeit_task(executor.as_ref(), name.clone(), anschluss, gui_sender);
+            let _ = registry.borrow_mut().geschwindigkeiten.insert(name, sender);
+            Ok(status)
+        },
+        Ergebnis::Fehler { fehler, anschlüsse: _ } => Err(format!("{fehler:?}")),
+    };
+    let _ = antwort.beantworten(ergebnis);
+}
+
+async fn geschwindigkeit_entfernen(
+    registry: Rc<RefCell<Registry>>,
+    name: GeschwindigkeitName,
+    antwort: Antwort<Result<(), String>>,
+) {
+    let sender = registry.borrow_mut().geschwindigkeiten.remove(&name);
+    if let Some(sender) = sender {
+        let (empfänger, entnehmen) = Antwort::neu();
+        let _ = sender.send(GeschwindigkeitBefehl::Entnehmen { antwort: entnehmen }).await;
+        let _ = empfänger.recv().await;
+    }
+    let _ = antwort.beantworten(Ok(()));
+}
+
+async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
+    name: StreckenabschnittName,
+    serialisiert: StreckenabschnittSerialisiert,
+    antwort: Antwort<Result<Status, String>>,
+    registry: Rc<RefCell<Registry>>,
+    lager: Arc<RwLock<Lager>>,
+    executor: Rc<LocalExecutor<'static>>,
+    gui_sender: Sender<Nachricht>,
+) {
+    let alt = registry.borrow().streckenabschnitte.get(&name).cloned();
+    let anschlüsse = if let Some(sender) = alt {
+        let (empfänger, entnehmen) = Antwort::neu();
+        if sender.send(StreckenabschnittBefehl::Entnehmen { antwort: entnehmen }).await.is_ok()
+            && let Ok(gerät) = empfänger.recv().await
+        {
+            gerät.anschlüsse()
+        } else {
+            Anschlüsse::default()
+        }
+    } else {
+        Anschlüsse::default()
+    };
+    let reserviert = serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ());
+    let ergebnis = match reserviert {
+        Ergebnis::Wert { anschluss, anschlüsse: _ }
+        | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+            let status = Status::Streckenabschnitt {
+                name: name.clone(),
+                fließend: anschluss.fließend() == Fließend::Fließend,
+            };
+            let sender = starte_streckenabschnitt_task(
+                executor.as_ref(),
+                name.clone(),
+                anschluss,
+                gui_sender,
+            );
+            let _ = registry.borrow_mut().streckenabschnitte.insert(name, sender);
+            Ok(status)
+        },
+        Ergebnis::Fehler { fehler, anschlüsse: _ } => Err(format!("{fehler:?}")),
+    };
+    let _ = antwort.beantworten(ergebnis);
+}
+
+async fn streckenabschnitt_entfernen(
+    registry: Rc<RefCell<Registry>>,
+    name: StreckenabschnittName,
+    antwort: Antwort<Result<(), String>>,
+) {
+    let sender = registry.borrow_mut().streckenabschnitte.remove(&name);
+    if let Some(sender) = sender {
+        let (empfänger, entnehmen) = Antwort::neu();
+        let _ = sender.send(StreckenabschnittBefehl::Entnehmen { antwort: entnehmen }).await;
+        let _ = empfänger.recv().await;
+    }
+    let _ = antwort.beantworten(Ok(()));
+}
+
+async fn gleis_steuerung_entfernen(
+    registry: Rc<RefCell<Registry>>,
+    gleis: AnyIdSteuerungSerialisiert,
+    antwort: Antwort<Result<Status, String>>,
+) {
+    let gleis_id = gleis.id();
+    let kontakt = registry.borrow_mut().kontakte.remove(&gleis_id);
+    if let Some(sender) = kontakt {
+        let (empfänger, entnehmen) = Antwort::neu();
+        let _ = sender.send(KontaktBefehl::Entnehmen { antwort: entnehmen }).await;
+        let _ = empfänger.recv().await;
+    }
+    let weiche = registry.borrow_mut().weichen.remove(&gleis_id);
+    match weiche {
+        Some(WeicheSender::Gerade(sender)) => {
+            let (empfänger, entnehmen) = Antwort::neu();
+            if sender.send(WeicheBefehl::Entnehmen { antwort: entnehmen }).await.is_ok() {
+                let _ = empfänger.recv().await;
+            }
+        },
+        Some(WeicheSender::Kurve(sender)) => {
+            let (empfänger, entnehmen) = Antwort::neu();
+            if sender.send(WeicheBefehl::Entnehmen { antwort: entnehmen }).await.is_ok() {
+                let _ = empfänger.recv().await;
+            }
+        },
+        Some(WeicheSender::Dreiwege(sender)) => {
+            let (empfänger, entnehmen) = Antwort::neu();
+            if sender.send(WeicheBefehl::Entnehmen { antwort: entnehmen }).await.is_ok() {
+                let _ = empfänger.recv().await;
+            }
+        },
+        None => {},
+    }
+    let _ = antwort.beantworten(Ok(Status::Kontakt { name: "".to_owned(), level: Level::Low }));
+}
+
+async fn modell_schleife<Nachricht: Send + 'static>(
+    receiver: channel::Receiver<Befehl>,
+    lager: Arc<RwLock<Lager>>,
+    gui_sender: Sender<Nachricht>,
+    executor: Rc<LocalExecutor<'static>>,
+) where
+    Nachricht: From<Ereignis>,
+{
+    let registry = Rc::new(RefCell::new(Registry::default()));
+    let tasks: Rc<RefCell<HashMap<AusführungsId, smol::Task<()>>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let (fertig_sender, fertig_empfänger) = channel::unbounded::<AusführungsId>();
+    let executor_spawn = executor;
+    let _fertig_sender = fertig_sender;
+    loop {
+        let eingabe =
+            smol::future::race(async { either::Either::Left(receiver.recv().await) }, async {
+                either::Either::Right(fertig_empfänger.recv().await)
+            })
+            .await;
+        let befehl = match eingabe {
+            either::Either::Left(Ok(befehl)) => befehl,
+            either::Either::Left(Err(_)) => break,
+            either::Either::Right(Ok(id)) => {
+                let _ = tasks.borrow_mut().remove(&id);
+                continue;
+            },
+            either::Either::Right(Err(_)) => break,
+        };
+        match befehl {
+            Befehl::GeschwindigkeitHinzufügen { name, serialisiert, antwort } => {
+                executor_spawn
+                    .spawn(geschwindigkeit_hinzufügen(
+                        name,
+                        serialisiert,
+                        antwort,
+                        registry.clone(),
+                        lager.clone(),
+                        executor_spawn.clone(),
+                        gui_sender.clone(),
+                    ))
+                    .detach();
+            },
+            Befehl::GeschwindigkeitEntfernen { name, antwort } => {
+                executor_spawn
+                    .spawn(geschwindigkeit_entfernen(registry.clone(), name, antwort))
+                    .detach();
+            },
+            Befehl::StreckenabschnittHinzufügen {
+                name,
+                serialisiert,
+                geschwindigkeit: _,
+                antwort,
+            } => {
+                executor_spawn
+                    .spawn(streckenabschnitt_hinzufügen(
+                        name,
+                        serialisiert,
+                        antwort,
+                        registry.clone(),
+                        lager.clone(),
+                        executor_spawn.clone(),
+                        gui_sender.clone(),
+                    ))
+                    .detach();
+            },
+            Befehl::StreckenabschnittEntfernen { name, antwort } => {
+                executor_spawn
+                    .spawn(streckenabschnitt_entfernen(registry.clone(), name, antwort))
+                    .detach();
+            },
+            Befehl::GleisSteuerung { gleis, antwort } => {
+                executor_spawn
+                    .spawn(gleis_steuerung_entfernen(registry.clone(), gleis, antwort))
+                    .detach();
+            },
+            Befehl::Abbrechen(id) => {
+                if let Some(task) = tasks.borrow_mut().remove(&id) {
+                    drop(task);
+                    let _ = gui_sender.send(
+                        Ereignis::AusführungBeendet {
+                            id,
+                            ergebnis: Err(AusführungsFehler::Abgebrochen),
+                        }
+                        .into(),
+                    );
+                }
+            },
+            Befehl::AktionAusführen { id, aktion, einstellungen } => {
+                let registry = registry.clone();
+                starte_ausführung(
+                    executor_spawn.as_ref(),
+                    tasks.clone(),
+                    id,
+                    gui_sender.clone(),
+                    _fertig_sender.clone(),
+                    async move {
+                        aktion_ausführen(aktion, einstellungen, registry)
+                            .await
+                            .map_err(|fehler| ausführung_fehler(fehler, 0))
+                    },
+                );
+            },
+            Befehl::PlanAusführen { id, plan, einstellungen } => {
+                let registry = registry.clone();
+                starte_ausführung(
+                    executor_spawn.as_ref(),
+                    tasks.clone(),
+                    id,
+                    gui_sender.clone(),
+                    _fertig_sender.clone(),
+                    async move {
+                        plan_ausführen(plan, einstellungen, registry)
+                            .await
+                            .map_err(|(index, fehler)| ausführung_fehler(fehler, index))
+                    },
+                );
+            },
+        }
+    }
+}
 
 /// Modell-Thread-Fassade.
 #[derive(Debug)]
@@ -756,347 +1105,13 @@ impl Modell {
         let thread = std::thread::Builder::new()
             .name("modell-thread".to_owned())
             .spawn(move || {
-                let lager = lager;
                 let executor = Rc::new(LocalExecutor::new());
-                let registry = Rc::new(RefCell::new(Registry::default()));
-                let tasks: Rc<RefCell<HashMap<AusführungsId, smol::Task<()>>>> =
-                    Rc::new(RefCell::new(HashMap::new()));
-                let (fertig_sender, fertig_empfänger) = channel::unbounded::<AusführungsId>();
-                let executor_run = executor.clone();
-                let executor_spawn = executor.clone();
-                let registry = registry.clone();
-                let tasks = tasks.clone();
-                smol::block_on(executor_run.run(async move {
-                    let _fertig_sender = fertig_sender;
-                    loop {
-                        let eingabe = smol::future::race(
-                            async { either::Either::Left(receiver.recv().await) },
-                            async { either::Either::Right(fertig_empfänger.recv().await) },
-                        )
-                        .await;
-                        let befehl = match eingabe {
-                            either::Either::Left(Ok(befehl)) => befehl,
-                            either::Either::Left(Err(_)) => break,
-                            either::Either::Right(Ok(id)) => {
-                                let _ = tasks.borrow_mut().remove(&id);
-                                continue;
-                            },
-                            either::Either::Right(Err(_)) => break,
-                        };
-                        match befehl {
-                            Befehl::GeschwindigkeitHinzufügen { name, serialisiert, antwort } => {
-                                let registry = registry.clone();
-                                let lager = lager.clone();
-                                let gui_sender = gui_sender.clone();
-                                let task_executor = executor_spawn.clone();
-                                let _task = executor_spawn.spawn(async move {
-                                    let alt =
-                                        registry.borrow().geschwindigkeiten.get(&name).cloned();
-                                    let anschlüsse = if let Some(sender) = alt {
-                                        let (empfänger, entnehmen) = Antwort::neu();
-                                        if sender
-                                            .send(GeschwindigkeitBefehl::Entnehmen {
-                                                antwort: entnehmen,
-                                            })
-                                            .await
-                                            .is_ok()
-                                            && let Ok(gerät) = empfänger.recv().await
-                                        {
-                                            gerät.anschlüsse()
-                                        } else {
-                                            Anschlüsse::default()
-                                        }
-                                    } else {
-                                        Anschlüsse::default()
-                                    };
-                                    let reserviert = serialisiert.reserviere(
-                                        &mut *lager.write(),
-                                        anschlüsse,
-                                        (),
-                                        &(),
-                                        &mut (),
-                                    );
-                                    let ergebnis = match reserviert {
-                                        Ergebnis::Wert { anschluss, anschlüsse: _ } => {
-                                            let wert = anschluss.aktuelle_geschwindigkeit();
-                                            let fahrtrichtung = anschluss.aktuelle_fahrtrichtung();
-                                            let sender = starte_geschwindigkeit_task(
-                                                task_executor.as_ref(),
-                                                name.clone(),
-                                                anschluss,
-                                                gui_sender,
-                                            );
-                                            let _ = registry
-                                                .borrow_mut()
-                                                .geschwindigkeiten
-                                                .insert(name.clone(), sender);
-                                            Ok::<Status, String>(Status::Geschwindigkeit {
-                                                name,
-                                                wert,
-                                                fahrtrichtung,
-                                            })
-                                        },
-                                        Ergebnis::WertMitWarnungen {
-                                            anschluss,
-                                            fehler: _,
-                                            anschlüsse: _,
-                                        } => {
-                                            let wert = anschluss.aktuelle_geschwindigkeit();
-                                            let fahrtrichtung = anschluss.aktuelle_fahrtrichtung();
-                                            let sender = starte_geschwindigkeit_task(
-                                                task_executor.as_ref(),
-                                                name.clone(),
-                                                anschluss,
-                                                gui_sender,
-                                            );
-                                            let _ = registry
-                                                .borrow_mut()
-                                                .geschwindigkeiten
-                                                .insert(name.clone(), sender);
-                                            Ok::<Status, String>(Status::Geschwindigkeit {
-                                                name,
-                                                wert,
-                                                fahrtrichtung,
-                                            })
-                                        },
-                                        Ergebnis::Fehler { fehler, anschlüsse: _ } => {
-                                            Err(format!("{fehler:?}"))
-                                        },
-                                    };
-                                    let _ = antwort.beantworten(ergebnis);
-                                });
-                            },
-                            Befehl::GeschwindigkeitEntfernen { name, antwort } => {
-                                let registry = registry.clone();
-                                let _task = executor_spawn.spawn(async move {
-                                    let sender =
-                                        registry.borrow_mut().geschwindigkeiten.remove(&name);
-                                    if let Some(sender) = sender {
-                                        let (empfänger, entnehmen) = Antwort::neu();
-                                        let _ = sender
-                                            .send(GeschwindigkeitBefehl::Entnehmen {
-                                                antwort: entnehmen,
-                                            })
-                                            .await;
-                                        let _ = empfänger.recv().await;
-                                    }
-                                    let _ = antwort.beantworten(Ok(()));
-                                });
-                            },
-                            Befehl::StreckenabschnittHinzufügen {
-                                name,
-                                serialisiert,
-                                geschwindigkeit: _,
-                                antwort,
-                            } => {
-                                let registry = registry.clone();
-                                let lager = lager.clone();
-                                let gui_sender = gui_sender.clone();
-                                let task_executor = executor_spawn.clone();
-                                let _task = executor_spawn.spawn(async move {
-                                    let alt =
-                                        registry.borrow().streckenabschnitte.get(&name).cloned();
-                                    let anschlüsse = if let Some(sender) = alt {
-                                        let (empfänger, entnehmen) = Antwort::neu();
-                                        if sender
-                                            .send(StreckenabschnittBefehl::Entnehmen {
-                                                antwort: entnehmen,
-                                            })
-                                            .await
-                                            .is_ok()
-                                            && let Ok(gerät) = empfänger.recv().await
-                                        {
-                                            gerät.anschlüsse()
-                                        } else {
-                                            Anschlüsse::default()
-                                        }
-                                    } else {
-                                        Anschlüsse::default()
-                                    };
-                                    let reserviert = serialisiert.reserviere(
-                                        &mut *lager.write(),
-                                        anschlüsse,
-                                        (),
-                                        &(),
-                                        &mut (),
-                                    );
-                                    let ergebnis = match reserviert {
-                                        Ergebnis::Wert { anschluss, anschlüsse: _ } => {
-                                            let fließend =
-                                                anschluss.fließend() == Fließend::Fließend;
-                                            let sender = starte_streckenabschnitt_task(
-                                                task_executor.as_ref(),
-                                                name.clone(),
-                                                anschluss,
-                                                gui_sender,
-                                            );
-                                            let _ = registry
-                                                .borrow_mut()
-                                                .streckenabschnitte
-                                                .insert(name.clone(), sender);
-                                            Ok::<Status, String>(Status::Streckenabschnitt {
-                                                name,
-                                                fließend,
-                                            })
-                                        },
-                                        Ergebnis::WertMitWarnungen {
-                                            anschluss,
-                                            fehler: _,
-                                            anschlüsse: _,
-                                        } => {
-                                            let fließend =
-                                                anschluss.fließend() == Fließend::Fließend;
-                                            let sender = starte_streckenabschnitt_task(
-                                                task_executor.as_ref(),
-                                                name.clone(),
-                                                anschluss,
-                                                gui_sender,
-                                            );
-                                            let _ = registry
-                                                .borrow_mut()
-                                                .streckenabschnitte
-                                                .insert(name.clone(), sender);
-                                            Ok::<Status, String>(Status::Streckenabschnitt {
-                                                name,
-                                                fließend,
-                                            })
-                                        },
-                                        Ergebnis::Fehler { fehler, anschlüsse: _ } => {
-                                            Err(format!("{fehler:?}"))
-                                        },
-                                    };
-                                    let _ = antwort.beantworten(ergebnis);
-                                });
-                            },
-                            Befehl::StreckenabschnittEntfernen { name, antwort } => {
-                                let registry = registry.clone();
-                                let _task = executor_spawn.spawn(async move {
-                                    let sender =
-                                        registry.borrow_mut().streckenabschnitte.remove(&name);
-                                    if let Some(sender) = sender {
-                                        let (empfänger, entnehmen) = Antwort::neu();
-                                        let _ = sender
-                                            .send(StreckenabschnittBefehl::Entnehmen {
-                                                antwort: entnehmen,
-                                            })
-                                            .await;
-                                        let _ = empfänger.recv().await;
-                                    }
-                                    let _ = antwort.beantworten(Ok(()));
-                                });
-                            },
-                            Befehl::GleisSteuerung { gleis, antwort } => {
-                                let registry = registry.clone();
-                                let gleis_id = gleis.id();
-                                if let Some(sender) =
-                                    registry.borrow_mut().kontakte.remove(&gleis_id)
-                                {
-                                    let (empfänger, entnehmen) = Antwort::neu();
-                                    let _ = sender
-                                        .send(KontaktBefehl::Entnehmen { antwort: entnehmen })
-                                        .await;
-                                    let _ = empfänger.recv().await;
-                                }
-                                let weiche = registry.borrow_mut().weichen.remove(&gleis_id);
-                                match weiche {
-                                    Some(WeicheSender::Gerade(sender)) => {
-                                        let (empfänger, entnehmen) = Antwort::neu();
-                                        if sender
-                                            .send(WeicheBefehl::Entnehmen { antwort: entnehmen })
-                                            .await
-                                            .is_ok()
-                                        {
-                                            let _ = empfänger.recv().await;
-                                        }
-                                    },
-                                    Some(WeicheSender::Kurve(sender)) => {
-                                        let (empfänger, entnehmen) = Antwort::neu();
-                                        if sender
-                                            .send(WeicheBefehl::Entnehmen { antwort: entnehmen })
-                                            .await
-                                            .is_ok()
-                                        {
-                                            let _ = empfänger.recv().await;
-                                        }
-                                    },
-                                    Some(WeicheSender::Dreiwege(sender)) => {
-                                        let (empfänger, entnehmen) = Antwort::neu();
-                                        if sender
-                                            .send(WeicheBefehl::Entnehmen { antwort: entnehmen })
-                                            .await
-                                            .is_ok()
-                                        {
-                                            let _ = empfänger.recv().await;
-                                        }
-                                    },
-                                    None => {},
-                                }
-                                let _ = antwort.beantworten(Ok(Status::Kontakt {
-                                    name: "".to_owned(),
-                                    level: Level::Low,
-                                }));
-                            },
-                            Befehl::Abbrechen(id) => {
-                                if let Some(task) = tasks.borrow_mut().remove(&id) {
-                                    drop(task);
-                                    let _ = gui_sender.send(
-                                        Ereignis::AusführungBeendet {
-                                            id,
-                                            ergebnis: Err(AusführungsFehler::Abgebrochen),
-                                        }
-                                        .into(),
-                                    );
-                                }
-                            },
-                            Befehl::AktionAusführen { id, aktion, einstellungen } => {
-                                let registry = registry.clone();
-                                let gui_sender = gui_sender.clone();
-                                let fertig_sender = _fertig_sender.clone();
-                                let task = executor_spawn.spawn(async move {
-                                    let ergebnis =
-                                        aktion_ausführen(aktion, einstellungen, registry)
-                                            .await
-                                            .map_err(|fehler| match fehler.as_str() {
-                                                "NameUnbekannt" => {
-                                                    AusführungsFehler::NameUnbekannt
-                                                },
-                                                "GleisNichtGefunden" => {
-                                                    AusführungsFehler::GleisNichtGefunden
-                                                },
-                                                _ => {
-                                                    AusführungsFehler::Aktion { index: 0, fehler }
-                                                },
-                                            });
-                                    let _ = gui_sender
-                                        .send(Ereignis::AusführungBeendet { id, ergebnis }.into());
-                                    let _ = fertig_sender.send(id).await;
-                                });
-                                let _ = tasks.borrow_mut().insert(id, task);
-                            },
-                            Befehl::PlanAusführen { id, plan, einstellungen } => {
-                                let registry = registry.clone();
-                                let gui_sender = gui_sender.clone();
-                                let fertig_sender = _fertig_sender.clone();
-                                let task = executor_spawn.spawn(async move {
-                                    let ergebnis = plan_ausführen(plan, einstellungen, registry)
-                                        .await
-                                        .map_err(|(index, fehler)| match fehler.as_str() {
-                                            "NameUnbekannt" => AusführungsFehler::NameUnbekannt,
-                                            "GleisNichtGefunden" => {
-                                                AusführungsFehler::GleisNichtGefunden
-                                            },
-                                            _ => AusführungsFehler::Aktion { index, fehler },
-                                        });
-                                    let _ = gui_sender
-                                        .send(Ereignis::AusführungBeendet { id, ergebnis }.into());
-                                    let _ = fertig_sender.send(id).await;
-                                });
-                                let _ = tasks.borrow_mut().insert(id, task);
-                            },
-                            _ => {},
-                        }
-                    }
-                }));
+                smol::block_on(executor.run(modell_schleife(
+                    receiver,
+                    lager,
+                    gui_sender,
+                    executor.clone(),
+                )));
             })
             .expect("Modell-Thread konnte nicht gestartet werden");
 
@@ -1104,3 +1119,6 @@ impl Modell {
         handle
     }
 }
+
+#[cfg(test)]
+mod test;
