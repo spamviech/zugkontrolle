@@ -54,6 +54,12 @@ fn einstellungen() -> Einstellungen {
     }
 }
 
+static PIN_SPERRE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+fn sperre_pins() -> parking_lot::MutexGuard<'static, ()> {
+    PIN_SPERRE.lock()
+}
+
 fn lager() -> Lager {
     Lager::neu(I2cSettings { i2c0_1: false, i2c3: false, i2c4: false, i2c5: false, i2c6: false })
         .expect("Lager initialisiert")
@@ -65,11 +71,21 @@ fn output(lager: &mut Lager, pin: u8) -> zugkontrolle_anschluss::OutputAnschluss
 
 #[test]
 fn umdrehen_mittelleiter_reihenfolge_und_status() {
+    let _sperre = sperre_pins();
     let mut lager = lager();
     let gerät = Geschwindigkeit::neu(Leiter::Mittelleiter(Mittelleiter::KonstanteSpannung {
-        geschwindigkeit: NonEmpty::singleton(output(&mut lager, 2)),
+        geschwindigkeit: NonEmpty::from((
+            output(&mut lager, 2),
+            vec![
+                output(&mut lager, 3),
+                output(&mut lager, 4),
+                output(&mut lager, 5),
+                output(&mut lager, 6),
+                output(&mut lager, 7),
+            ],
+        )),
         letzter_wert: 0,
-        umdrehen: output(&mut lager, 3),
+        umdrehen: output(&mut lager, 8),
     }));
     let einstellungen = Einstellungen {
         stopp_zeit: Duration::from_millis(10),
@@ -130,11 +146,15 @@ fn umdrehen_mittelleiter_reihenfolge_und_status() {
 
 #[test]
 fn gerät_fifo_queue() {
+    let _sperre = sperre_pins();
     let mut lager = lager();
     let gerät = Geschwindigkeit::neu(Leiter::Mittelleiter(Mittelleiter::KonstanteSpannung {
-        geschwindigkeit: NonEmpty::singleton(output(&mut lager, 17)),
+        geschwindigkeit: NonEmpty::from((
+            output(&mut lager, 17),
+            vec![output(&mut lager, 18), output(&mut lager, 19), output(&mut lager, 20)],
+        )),
         letzter_wert: 0,
-        umdrehen: output(&mut lager, 18),
+        umdrehen: output(&mut lager, 21),
     }));
     let executor = LocalExecutor::new();
     let (gui_sender, gui_empfänger) = mpsc::channel();
@@ -197,11 +217,12 @@ fn gerät_fifo_queue() {
 
 #[test]
 fn entnehmen_wartet_auf_laufende_aktion() {
+    let _sperre = sperre_pins();
     let mut lager = lager();
     let gerät = Geschwindigkeit::neu(Leiter::Mittelleiter(Mittelleiter::KonstanteSpannung {
-        geschwindigkeit: NonEmpty::singleton(output(&mut lager, 28)),
+        geschwindigkeit: NonEmpty::singleton(output(&mut lager, 14)),
         letzter_wert: 0,
-        umdrehen: output(&mut lager, 29),
+        umdrehen: output(&mut lager, 15),
     }));
     let executor = LocalExecutor::new();
     let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
@@ -240,6 +261,7 @@ fn entnehmen_wartet_auf_laufende_aktion() {
 
 #[test]
 fn verschiedene_geraete_laufen_verschachtelt() {
+    let _sperre = sperre_pins();
     let mut lager = lager();
     let speed_device =
         Geschwindigkeit::neu(Leiter::Mittelleiter(Mittelleiter::KonstanteSpannung {
@@ -309,6 +331,7 @@ fn verschiedene_geraete_laufen_verschachtelt() {
 
 #[test]
 fn abgebrochene_befehle_werden_übersprungen() {
+    let _sperre = sperre_pins();
     let mut lager = lager();
     let gerät = Geschwindigkeit::neu(Leiter::Mittelleiter(Mittelleiter::KonstanteSpannung {
         geschwindigkeit: NonEmpty::singleton(output(&mut lager, 26)),
@@ -347,6 +370,7 @@ fn abgebrochene_befehle_werden_übersprungen() {
 
 #[test]
 fn weiche_fehler_setzt_richtung_zurück() {
+    let _sperre = sperre_pins();
     let mut gerät = Weiche::neu(
         crate::steuerung::weiche::Name("Weiche".to_owned()),
         WeichenRichtung::Gerade,
@@ -369,6 +393,7 @@ fn weiche_fehler_setzt_richtung_zurück() {
 
 #[test]
 fn weiche_schalten_start_sleep_ende() {
+    let _sperre = sperre_pins();
     let mut lager = lager();
     let gerät = Weiche::neu(
         crate::steuerung::weiche::Name("Weiche".to_owned()),
@@ -414,6 +439,7 @@ fn weiche_schalten_start_sleep_ende() {
 
 #[test]
 fn fahrtrichtung_zweileiter() {
+    let _sperre = sperre_pins();
     let mut lager = lager();
     let mut richtung = output(&mut lager, 11);
     richtung.einstellen(Fließend::Fließend).expect("Richtung wird gesetzt");
@@ -451,17 +477,18 @@ fn fahrtrichtung_zweileiter() {
     }));
 
     assert_eq!(gerät.aktuelle_fahrtrichtung(), Some(Fahrtrichtung::Rückwärts));
-    assert!(matches!(
-        gui_empfänger.try_recv(),
-        Ok(Ereignis::Status(Status::Geschwindigkeit {
+    assert!(gui_empfänger.try_iter().any(|ereignis| matches!(
+        ereignis,
+        Ereignis::Status(Status::Geschwindigkeit {
             fahrtrichtung: Some(Fahrtrichtung::Rückwärts),
             ..
-        }))
-    ));
+        })
+    )));
 }
 
 #[test]
 fn strom_status() {
+    let _sperre = sperre_pins();
     let mut lager = lager();
     let gerät = Streckenabschnitt::neu(
         zugkontrolle_typen::farbe::Farbe { rot: 0.1, grün: 0.2, blau: 0.3 },
@@ -495,6 +522,7 @@ fn strom_status() {
 
 #[test]
 fn abbrechen_während_weiche_schalten_gibt_pin_frei() {
+    let _sperre = sperre_pins();
     let mut lager = lager();
     let gerät = Weiche::neu(
         crate::steuerung::weiche::Name("Weiche".to_owned()),
@@ -542,6 +570,7 @@ fn abbrechen_während_weiche_schalten_gibt_pin_frei() {
 
 #[test]
 fn warten_auf_kontakt_trigger() {
+    let _sperre = sperre_pins();
     let mut lager = lager();
     let (anschluss, _warnung) = lager.reserviere_pin(4).expect("Input-Pin reserviert").als_input();
     let (sender, empfänger) = channel::unbounded();
@@ -582,6 +611,7 @@ fn warten_auf_kontakt_trigger() {
 
 #[test]
 fn plan_ausführung_meldet_ende() {
+    let _sperre = sperre_pins();
     let (gui_sender, gui_empfänger) = mpsc::channel();
     let modell = Modell::starten(Arc::new(RwLock::new(lager())), gui_sender);
     let id = AusführungsId(100);
@@ -600,6 +630,7 @@ fn plan_ausführung_meldet_ende() {
 
 #[test]
 fn plan_abbrechen_meldet_abbruch() {
+    let _sperre = sperre_pins();
     let (gui_sender, gui_empfänger) = mpsc::channel();
     let modell = Modell::starten(Arc::new(RwLock::new(lager())), gui_sender);
     let id = AusführungsId(101);
@@ -624,6 +655,7 @@ fn plan_abbrechen_meldet_abbruch() {
 
 #[test]
 fn gleis_entfernt_fehler() {
+    let _sperre = sperre_pins();
     let id = GleisId::<crate::weiche::gerade::Weiche>::neu().expect("Weichen-Id");
     let aktion = AktionEnum::Schalten(AnyAktionSchalten::SchalteGerade(AktionSchalten {
         weiche: GeradeWeicheId::Weiche(id),
@@ -641,12 +673,14 @@ fn gleis_entfernt_fehler() {
 
 #[test]
 fn beenden_gibt_hardware_frei() {
+    let _sperre = sperre_pins();
     let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
     drop(Modell::starten(Arc::new(RwLock::new(lager())), gui_sender));
 }
 
 #[test]
 fn plan_verschachtelt() {
+    let _sperre = sperre_pins();
     let innerer = PlanEnum {
         aktionen: vec![AktionEnum::Warten(AktionWarten::WartenFür { zeit: Duration::ZERO })],
         endlosschleife: false,
@@ -660,6 +694,7 @@ fn plan_verschachtelt() {
 
 #[test]
 fn plan_endlosschleife_abbrechen() {
+    let _sperre = sperre_pins();
     let executor = Rc::new(LocalExecutor::new());
     let task_executor = Rc::clone(&executor);
     smol::block_on(executor.run(async move {
@@ -681,6 +716,7 @@ fn plan_endlosschleife_abbrechen() {
 
 #[test]
 fn plan_abbruch_bei_fehler_mit_index() {
+    let _sperre = sperre_pins();
     let plan = PlanEnum {
         aktionen: vec![
             AktionEnum::Warten(AktionWarten::WartenFür { zeit: Duration::ZERO }),

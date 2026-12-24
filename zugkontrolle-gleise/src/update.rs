@@ -75,96 +75,17 @@ fn aktion_bauen(
 
 /// Aktion für ein im Modus "Fahren" angeklicktes Gleis.
 fn aktion_fahren<AktualisierenNachricht>(
-    gleis_steuerung: AnyIdSteuerung,
-    streckenabschnitt: Option<&Streckenabschnitt>,
-    sender: Sender<AktualisierenNachricht>,
+    _gleis_steuerung: AnyIdSteuerung,
+    _streckenabschnitt: Option<&Streckenabschnitt>,
+    _sender: Sender<AktualisierenNachricht>,
 ) -> Option<Nachricht>
 where
     AktualisierenNachricht: 'static + From<Aktualisieren> + Send,
 {
-    use AnyIdSteuerung::{
-        DreiwegeWeiche, Gerade, Kreuzung, Kurve, KurvenWeiche, SKurvenWeiche, Weiche,
-    };
-    match gleis_steuerung {
-        Gerade(_, _) | Kurve(_, _) => streckenabschnitt.map(|streckenabschnitt| {
-            let fließend = !streckenabschnitt.fließend();
-            Nachricht::StreckenabschnittUmschalten(AktionStreckenabschnitt::Strom {
-                streckenabschnitt: Steuerung::neu(
-                    streckenabschnitt.clone(),
-                    (sender, AktualisierenNachricht::from),
-                ),
-                fließend,
-            })
-        }),
-        Weiche(_id, steuerung) => steuerung.as_ref().map(|steuerung| {
-            use weiche::gerade::Richtung::{Gerade, Kurve};
-            let richtung = match steuerung.richtung.clone() {
-                Gerade => Kurve,
-                Kurve => Gerade,
-            };
-            Nachricht::WeicheSchalten(AnyAktionSchalten::SchalteGerade(AktionSchalten {
-                weiche: Steuerung::neu(steuerung.clone(), (sender, AktualisierenNachricht::from)),
-                richtung,
-            }))
-        }),
-        KurvenWeiche(_id, steuerung) => steuerung.as_ref().map(|steuerung| {
-            use weiche::kurve::Richtung::{Außen, Innen};
-            let richtung = match steuerung.richtung.clone() {
-                Innen => Außen,
-                Außen => Innen,
-            };
-            Nachricht::WeicheSchalten(AnyAktionSchalten::SchalteKurve(AktionSchalten {
-                weiche: Steuerung::neu(steuerung.clone(), (sender, AktualisierenNachricht::from)),
-                richtung,
-            }))
-        }),
-        DreiwegeWeiche(_id, steuerung) => steuerung.as_ref().map(|steuerung| {
-            use weiche::dreiwege::{
-                Richtung::{Gerade, Links, Rechts},
-                RichtungInformation,
-            };
-            let richtung = match steuerung.richtung.clone() {
-                RichtungInformation { aktuelle_richtung: Gerade, letzte_richtung: Links } => Rechts,
-                RichtungInformation { aktuelle_richtung: Gerade, letzte_richtung: Rechts } => Links,
-                RichtungInformation { aktuelle_richtung: Gerade, letzte_richtung: Gerade } => {
-                    error!(
-                        "Letzte und aktuelle Richtung für Dreiwege-Weiche {} sind beide Gerade!",
-                        steuerung.name().unwrap_or("\"\"")
-                    );
-                    Links
-                },
-                RichtungInformation { aktuelle_richtung: Links | Rechts, letzte_richtung: _ } => {
-                    Gerade
-                },
-            };
-            Nachricht::WeicheSchalten(AnyAktionSchalten::SchalteDreiwege(AktionSchalten {
-                weiche: Steuerung::neu(steuerung.clone(), (sender, AktualisierenNachricht::from)),
-                richtung,
-            }))
-        }),
-        SKurvenWeiche(_id, steuerung) => steuerung.as_ref().map(|steuerung| {
-            use weiche::gerade::Richtung::{Gerade, Kurve};
-            let richtung = match steuerung.richtung.clone() {
-                Gerade => Kurve,
-                Kurve => Gerade,
-            };
-            Nachricht::WeicheSchalten(AnyAktionSchalten::SchalteGerade(AktionSchalten {
-                weiche: Steuerung::neu(steuerung.clone(), (sender, AktualisierenNachricht::from)),
-                richtung,
-            }))
-        }),
-        Kreuzung(_id, steuerung) => steuerung.as_ref().map(|steuerung| {
-            use weiche::gerade::Richtung::{Gerade, Kurve};
-            let richtung = match steuerung.richtung.clone() {
-                Gerade => Kurve,
-                Kurve => Gerade,
-            };
-            Nachricht::WeicheSchalten(AnyAktionSchalten::SchalteGerade(AktionSchalten {
-                weiche: Steuerung::neu(steuerung.clone(), (sender, AktualisierenNachricht::from)),
-                richtung,
-            }))
-        }),
-    }
+    // Temporärer F-Bridge-Zustand: Klick-Aktionen werden in der Modell-Thread-Phase
+    // über Id-basierte Befehle umgesetzt. Diese live-handle-basierte Schaltlogik
+    // existiert in der Zwischenphase absichtlich nicht.
+    None
 }
 
 /// Führe die Aktion für das Gleis an der Position des `cursor_oder_finger` aus.

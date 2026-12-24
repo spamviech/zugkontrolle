@@ -69,7 +69,7 @@ pub struct WeicheStatus {
     /// Name der Weiche.
     pub name: WeicheName,
     /// Aktuelle Richtung als Anzeigename.
-    pub richtung: String,
+    pub richtung: String, // TODO change this from a String to the correct enum
 }
 
 /// GUI-Kopie eines Kontakts samt Laufzeitstatus.

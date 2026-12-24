@@ -211,111 +211,6 @@ pub enum VerknüpfenFehler {
     KeineSteuerung(AnyId),
 }
 
-/// Ersetze die Ids eines Plans durch die Steuerungen des [`Zustands`](Zustand).
-struct HandleVerknüpfer<'t, Nachricht> {
-    /// Der [`Zustand`], in dem die Steuerungen gesucht werden.
-    zustand: &'t Zustand,
-    /// Der [`Sender`] für [`Aktualisieren`]-Nachrichten bei Änderungen einer Steuerung.
-    sender: &'t Sender<Nachricht>,
-}
-
-impl<Nachricht: 'static + From<Aktualisieren> + Send> HandleVerknüpfer<'_, Nachricht> {
-    /// Erzeuge eine [`Steuerung`], die bei Änderung eine [`Aktualisieren`]-Nachricht schickt.
-    fn steuerung<T>(&self, steuerung: T) -> Steuerung<T> {
-        Steuerung::neu(steuerung, (self.sender.clone(), Nachricht::from))
-    }
-
-    /// Erhalte die Steuerung eines Gleises.
-    fn gleis_steuerung<T, S>(
-        &self,
-        gleise: &GleisMap<T>,
-        id: &GleisId<T>,
-    ) -> Result<Steuerung<S>, VerknüpfenFehler>
-    where
-        T: MitSteuerung<Steuerung = Option<S>>,
-        <T as MitSteuerung>::SelfUnit: 'static,
-        S: Clone,
-        AnyId: From<GleisId<T>>,
-    {
-        let (gleis, _rectangle) = gleise
-            .get(id)
-            .ok_or_else(|| VerknüpfenFehler::GleisNichtGefunden(id.clone().into()))?;
-        let steuerung = gleis
-            .steuerung
-            .clone()
-            .ok_or_else(|| VerknüpfenFehler::KeineSteuerung(id.clone().into()))?;
-        Ok(self.steuerung(steuerung))
-    }
-}
-
-impl<Nachricht: 'static + From<Aktualisieren> + Send> Übersetzen<LaufzeitIds, HandleIds>
-    for HandleVerknüpfer<'_, Nachricht>
-{
-    type Fehler = VerknüpfenFehler;
-
-    fn geschwindigkeit(
-        &mut self,
-        geschwindigkeit: geschwindigkeit::Name,
-    ) -> Result<Geschwindigkeit, VerknüpfenFehler> {
-        self.zustand
-            .geschwindigkeiten
-            .get(&geschwindigkeit)
-            .cloned()
-            .ok_or(VerknüpfenFehler::GeschwindigkeitNichtGefunden(geschwindigkeit))
-    }
-
-    fn streckenabschnitt(
-        &mut self,
-        streckenabschnitt: streckenabschnitt::Name,
-    ) -> Result<Steuerung<Streckenabschnitt>, VerknüpfenFehler> {
-        let (gefunden, _geschwindigkeit) = self
-            .zustand
-            .streckenabschnitte
-            .get(&streckenabschnitt)
-            .ok_or(VerknüpfenFehler::StreckenabschnittNichtGefunden(streckenabschnitt))?;
-        Ok(self.steuerung(gefunden.clone()))
-    }
-
-    fn gerade_weiche(
-        &mut self,
-        weiche: <LaufzeitIds as plan::PlanIds>::GeradeWeiche,
-    ) -> Result<Steuerung<plan::GeradeWeiche>, VerknüpfenFehler> {
-        let gleise = &self.zustand.gleise;
-        match weiche {
-            GeradeWeicheId::Weiche(id) => self.gleis_steuerung(&gleise.weichen, &id),
-            GeradeWeicheId::SKurvenWeiche(id) => {
-                self.gleis_steuerung(&gleise.s_kurven_weichen, &id)
-            },
-            GeradeWeicheId::Kreuzung(id) => self.gleis_steuerung(&gleise.kreuzungen, &id),
-        }
-    }
-
-    fn kurven_weiche(
-        &mut self,
-        weiche: GleisId<KurvenWeiche>,
-    ) -> Result<Steuerung<plan::KurvenWeiche>, VerknüpfenFehler> {
-        self.gleis_steuerung(&self.zustand.gleise.kurven_weichen, &weiche)
-    }
-
-    fn dreiwege_weiche(
-        &mut self,
-        weiche: GleisId<DreiwegeWeiche>,
-    ) -> Result<Steuerung<plan::DreiwegeWeiche>, VerknüpfenFehler> {
-        self.gleis_steuerung(&self.zustand.gleise.dreiwege_weichen, &weiche)
-    }
-
-    fn kontakt(
-        &mut self,
-        kontakt: <LaufzeitIds as plan::PlanIds>::Kontakt,
-    ) -> Result<Steuerung<Kontakt>, VerknüpfenFehler> {
-        let gleise = &self.zustand.gleise;
-        match kontakt {
-            KontaktId::Gerade(id) => self.gleis_steuerung(&gleise.geraden, &id),
-            KontaktId::Kurve(id) => self.gleis_steuerung(&gleise.kurven, &id),
-        }
-    }
-}
-
 /// Die gesuchte [`Geschwindigkeit`] wurde entfernt.
 #[derive(Debug)]
 pub struct GeschwindigkeitEntferntFehler(pub geschwindigkeit::Name);
@@ -345,65 +240,94 @@ impl Zustand {
         match ereignis {
             Ereignis::Status(status) => match status {
                 Status::Geschwindigkeit { name, wert, fahrtrichtung } => {
-                    if let Some(kopie) = self.geschwindigkeits_status.get_mut(name) {
-                        kopie.wert = *wert;
-                        kopie.fahrtrichtung = *fahrtrichtung;
-                    }
+                    self.status_geschwindigkeit(name, *wert, *fahrtrichtung);
                 },
                 Status::Streckenabschnitt { name, fließend } => {
-                    if let Some(kopie) = self.streckenabschnitt_status.get_mut(name) {
-                        kopie.fließend =
-                            if *fließend { Fließend::Fließend } else { Fließend::Gesperrt };
-                    }
+                    self.status_streckenabschnitt(name, *fließend);
                 },
                 Status::Weiche { name, richtung } => {
-                    let status = WeicheStatus {
-                        name: zugkontrolle_gleis::steuerung::weiche::Name(name.clone()),
-                        richtung: richtung.clone(),
-                    };
-                    let _ = self.weichen_status.insert(name.clone(), status);
+                    self.status_weiche(name, richtung);
                 },
                 Status::Kontakt { name, level } => {
-                    if let Some(kopie) = self.kontakt_status.get_mut(name) {
-                        kopie.level = Some(*level);
-                    }
+                    self.status_kontakt(name, *level);
                 },
             },
             Ereignis::AusführungBeendet { .. } => {},
         }
     }
 
-    /// verknüpfe die Ids eines Plans in die zugehörigen Steuerungen auf.
-    ///
-    /// Der erhaltene [`Plan`] ist ausführbar.
-    ///
-    /// ## Errors
-    ///
-    /// Eine referenzierte Geschwindigkeit, ein Streckenabschnitt oder ein Gleis (oder dessen
-    /// Steuerung) existiert nicht (mehr).
-    pub(crate) fn verknüpfe<Nachricht: 'static + From<Aktualisieren> + Send>(
-        &self,
-        plan: &PlanMitIds,
-        sender: &Sender<Nachricht>,
-    ) -> Result<Plan, VerknüpfenFehler> {
-        HandleVerknüpfer { zustand: self, sender }.übersetze_plan(plan.clone())
+    fn status_geschwindigkeit(
+        &mut self,
+        name: &geschwindigkeit::Name,
+        wert: u8,
+        fahrtrichtung: Option<zugkontrolle_gleis::steuerung::geschwindigkeit::Fahrtrichtung>,
+    ) {
+        if let Some(kopie) = self.geschwindigkeits_status.get_mut(name) {
+            kopie.wert = wert;
+            kopie.fahrtrichtung = fahrtrichtung;
+        }
     }
 
-    /// verknüpfe die Ids des Plans mit dem Namen `name` in die zugehörigen Steuerungen auf.
-    ///
-    /// ## Errors
-    ///
-    /// Es gibt keinen Plan mit dem Namen, oder siehe [`Zustand::verknüpfe`].
-    pub(crate) fn verknüpfe_plan<Nachricht: 'static + From<Aktualisieren> + Send>(
-        &self,
-        name: &plan::Name,
-        sender: &Sender<Nachricht>,
-    ) -> Result<Plan, VerknüpfenFehler> {
-        let plan = self
-            .pläne
-            .get(name)
-            .ok_or_else(|| VerknüpfenFehler::PlanNichtGefunden(name.clone()))?;
-        self.verknüpfe(plan, sender)
+    fn status_streckenabschnitt(&mut self, name: &streckenabschnitt::Name, fließend: bool) {
+        if let Some(kopie) = self.streckenabschnitt_status.get_mut(name) {
+            kopie.fließend = if fließend { Fließend::Fließend } else { Fließend::Gesperrt };
+        }
+    }
+
+    fn status_weiche(
+        &mut self,
+        name: &zugkontrolle_gleis::steuerung::weiche::Name,
+        richtung: &str,
+    ) {
+        let status = WeicheStatus { name: name.clone(), richtung: richtung.to_owned() };
+        let _ = self.weichen_status.insert(name.0.clone(), status);
+
+        aktualisiere_weichen_status(&mut self.gleise.weichen, name, |ziel| {
+            *ziel = match richtung {
+                "Gerade" => zugkontrolle_gleis::weiche::gerade::Richtung::Gerade,
+                "Kurve" => zugkontrolle_gleis::weiche::gerade::Richtung::Kurve,
+                _ => ziel.clone(),
+            };
+        });
+        aktualisiere_weichen_status(&mut self.gleise.kurven_weichen, name, |ziel| {
+            *ziel = match richtung {
+                "Innen" => zugkontrolle_gleis::weiche::kurve::Richtung::Innen,
+                "Außen" => zugkontrolle_gleis::weiche::kurve::Richtung::Außen,
+                _ => ziel.clone(),
+            };
+        });
+        aktualisiere_weichen_status(&mut self.gleise.s_kurven_weichen, name, |ziel| {
+            *ziel = match richtung {
+                "Gerade" => zugkontrolle_gleis::weiche::gerade::Richtung::Gerade,
+                "Kurve" => zugkontrolle_gleis::weiche::gerade::Richtung::Kurve,
+                _ => ziel.clone(),
+            };
+        });
+        aktualisiere_weichen_status(&mut self.gleise.kreuzungen, name, |ziel| {
+            *ziel = match richtung {
+                "Gerade" => zugkontrolle_gleis::weiche::gerade::Richtung::Gerade,
+                "Kurve" => zugkontrolle_gleis::weiche::gerade::Richtung::Kurve,
+                _ => ziel.clone(),
+            };
+        });
+        aktualisiere_weichen_status(&mut self.gleise.dreiwege_weichen, name, |ziel| {
+            if let Some(neue_richtung) = match richtung {
+                "Links" => Some(zugkontrolle_gleis::weiche::dreiwege::Richtung::Links),
+                "Rechts" => Some(zugkontrolle_gleis::weiche::dreiwege::Richtung::Rechts),
+                "Gerade" => Some(zugkontrolle_gleis::weiche::dreiwege::Richtung::Gerade),
+                _ => None,
+            } {
+                ziel.aktuelle_richtung = neue_richtung;
+            }
+        });
+    }
+
+    fn status_kontakt(&mut self, name: &str, level: zugkontrolle_anschluss::level::Level) {
+        if let Some(kopie) = self.kontakt_status.get_mut(name) {
+            kopie.level = Some(level);
+        }
+        aktualisiere_kontakt_status(&mut self.gleise.geraden, name, level);
+        aktualisiere_kontakt_status(&mut self.gleise.kurven, name, level);
     }
 
     /// Erhalte den verwendeten [Zugtyp].
@@ -708,6 +632,44 @@ pub(crate) struct GleisAnPosition<'t> {
 
 /// Alle Gleise, sowie das Rechteck zum speichern im [`RStern`] mit ihrer Id.
 type GleisMap<T> = HashMap<GleisId<T>, (Gleis<T>, Rectangle<Vektor>)>;
+
+fn aktualisiere_weichen_status<T, Richtung, Anschlüsse, F>(
+    gleise: &mut GleisMap<T>,
+    name: &zugkontrolle_gleis::steuerung::weiche::Name,
+    mut aktualisieren: F,
+) where
+    T: MitSteuerung<
+        Steuerung = Option<
+            zugkontrolle_gleis::steuerung::weiche::WeicheSerialisiert<Richtung, Anschlüsse>,
+        >,
+    >,
+    F: FnMut(&mut Richtung),
+{
+    for (_id, (gleis, _rectangle)) in gleise {
+        if let Some(kopie) = gleis.steuerung.as_mut()
+            && kopie.name.0.as_str() == name.0.as_str()
+        {
+            aktualisieren(&mut kopie.richtung);
+        }
+    }
+}
+
+fn aktualisiere_kontakt_status<T>(
+    gleise: &mut GleisMap<T>,
+    name: &str,
+    level: zugkontrolle_anschluss::level::Level,
+) where
+    T: MitSteuerung<Steuerung = Option<zugkontrolle_gleis::steuerung::kontakt::KontaktAnzeige>>,
+{
+    for (_id, (gleis, _rectangle)) in gleise {
+        if let Some(kontakt) = gleis.steuerung.as_mut()
+            && let Some(serialisiert) = kontakt.kontakt.as_mut()
+            && serialisiert.name.0.as_str() == name
+        {
+            kontakt.level = Some(level);
+        }
+    }
+}
 
 /// Ein Element im [`RStern`].
 type RSternEintrag = GeomWithData<Rectangle<Vektor>, (AnyGleisDefinitionId, Position)>;
@@ -1219,7 +1181,7 @@ impl GleiseDaten {
                     match anschlüsse_serialisiert.reserviere(
                         lager,
                         anschlüsse,
-                        sender.clone(),
+                        (),
                         &(),
                         &mut ()
                     ) {
@@ -1236,7 +1198,7 @@ impl GleiseDaten {
                 let mut wiederherstellen_fehler = None;
                 if let Some(steuerung_serialisiert) = steuerung_serialisiert {
                     let serialisiert_string = format!("{steuerung_serialisiert:?}");
-                    match steuerung_serialisiert.reserviere(lager, anschlüsse, sender, &(), &mut ()) {
+                    match steuerung_serialisiert.reserviere(lager, anschlüsse, (), &(), &mut ()) {
                         Ergebnis::Wert { anschluss, anschlüsse: _ } => {
                             let _ = steuerung.insert(anschluss);
                         },

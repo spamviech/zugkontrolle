@@ -13,7 +13,11 @@ use std::{
 use parking_lot::RwLock;
 use smol::{LocalExecutor, Timer, channel};
 use zugkontrolle_anschluss::level::Level;
-use zugkontrolle_anschluss::{Lager, polarität::Fließend};
+use zugkontrolle_anschluss::{
+    Lager,
+    de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
+    polarität::Fließend,
+};
 
 use crate::{
     id::{AnyId, AnyIdSteuerungSerialisiert},
@@ -752,7 +756,7 @@ impl Modell {
         let thread = std::thread::Builder::new()
             .name("modell-thread".to_owned())
             .spawn(move || {
-                let _lager = lager;
+                let lager = lager;
                 let executor = Rc::new(LocalExecutor::new());
                 let registry = Rc::new(RefCell::new(Registry::default()));
                 let tasks: Rc<RefCell<HashMap<AusführungsId, smol::Task<()>>>> =
@@ -780,6 +784,225 @@ impl Modell {
                             either::Either::Right(Err(_)) => break,
                         };
                         match befehl {
+                            Befehl::GeschwindigkeitHinzufügen { name, serialisiert, antwort } => {
+                                let registry = registry.clone();
+                                let lager = lager.clone();
+                                let gui_sender = gui_sender.clone();
+                                let task_executor = executor_spawn.clone();
+                                let _task = executor_spawn.spawn(async move {
+                                    let alt =
+                                        registry.borrow().geschwindigkeiten.get(&name).cloned();
+                                    let anschlüsse = if let Some(sender) = alt {
+                                        let (empfänger, entnehmen) = Antwort::neu();
+                                        if sender
+                                            .send(GeschwindigkeitBefehl::Entnehmen {
+                                                antwort: entnehmen,
+                                            })
+                                            .await
+                                            .is_ok()
+                                            && let Ok(gerät) = empfänger.recv().await
+                                        {
+                                            gerät.anschlüsse()
+                                        } else {
+                                            Anschlüsse::default()
+                                        }
+                                    } else {
+                                        Anschlüsse::default()
+                                    };
+                                    let reserviert = serialisiert.reserviere(
+                                        &mut *lager.write(),
+                                        anschlüsse,
+                                        (),
+                                        &(),
+                                        &mut (),
+                                    );
+                                    let ergebnis = match reserviert {
+                                        Ergebnis::Wert { anschluss, anschlüsse: _ } => {
+                                            let wert = anschluss.aktuelle_geschwindigkeit();
+                                            let fahrtrichtung = anschluss.aktuelle_fahrtrichtung();
+                                            let sender = starte_geschwindigkeit_task(
+                                                task_executor.as_ref(),
+                                                name.clone(),
+                                                anschluss,
+                                                gui_sender,
+                                            );
+                                            let _ = registry
+                                                .borrow_mut()
+                                                .geschwindigkeiten
+                                                .insert(name.clone(), sender);
+                                            Ok::<Status, String>(Status::Geschwindigkeit {
+                                                name,
+                                                wert,
+                                                fahrtrichtung,
+                                            })
+                                        },
+                                        Ergebnis::WertMitWarnungen {
+                                            anschluss,
+                                            fehler: _,
+                                            anschlüsse: _,
+                                        } => {
+                                            let wert = anschluss.aktuelle_geschwindigkeit();
+                                            let fahrtrichtung = anschluss.aktuelle_fahrtrichtung();
+                                            let sender = starte_geschwindigkeit_task(
+                                                task_executor.as_ref(),
+                                                name.clone(),
+                                                anschluss,
+                                                gui_sender,
+                                            );
+                                            let _ = registry
+                                                .borrow_mut()
+                                                .geschwindigkeiten
+                                                .insert(name.clone(), sender);
+                                            Ok::<Status, String>(Status::Geschwindigkeit {
+                                                name,
+                                                wert,
+                                                fahrtrichtung,
+                                            })
+                                        },
+                                        Ergebnis::Fehler { fehler, anschlüsse: _ } => {
+                                            Err(format!("{fehler:?}"))
+                                        },
+                                    };
+                                    let _ = antwort.beantworten(ergebnis);
+                                });
+                            },
+                            Befehl::GeschwindigkeitEntfernen { name, antwort } => {
+                                let registry = registry.clone();
+                                let _task = executor_spawn.spawn(async move {
+                                    let sender =
+                                        registry.borrow_mut().geschwindigkeiten.remove(&name);
+                                    if let Some(sender) = sender {
+                                        let (empfänger, entnehmen) = Antwort::neu();
+                                        let _ = sender
+                                            .send(GeschwindigkeitBefehl::Entnehmen {
+                                                antwort: entnehmen,
+                                            })
+                                            .await;
+                                        let _ = empfänger.recv().await;
+                                    }
+                                    let _ = antwort.beantworten(Ok(()));
+                                });
+                            },
+                            Befehl::StreckenabschnittHinzufügen {
+                                name,
+                                serialisiert,
+                                geschwindigkeit: _,
+                                antwort,
+                            } => {
+                                let registry = registry.clone();
+                                let lager = lager.clone();
+                                let gui_sender = gui_sender.clone();
+                                let task_executor = executor_spawn.clone();
+                                let _task = executor_spawn.spawn(async move {
+                                    let alt =
+                                        registry.borrow().streckenabschnitte.get(&name).cloned();
+                                    let anschlüsse = if let Some(sender) = alt {
+                                        let (empfänger, entnehmen) = Antwort::neu();
+                                        if sender
+                                            .send(StreckenabschnittBefehl::Entnehmen {
+                                                antwort: entnehmen,
+                                            })
+                                            .await
+                                            .is_ok()
+                                            && let Ok(gerät) = empfänger.recv().await
+                                        {
+                                            gerät.anschlüsse()
+                                        } else {
+                                            Anschlüsse::default()
+                                        }
+                                    } else {
+                                        Anschlüsse::default()
+                                    };
+                                    let reserviert = serialisiert.reserviere(
+                                        &mut *lager.write(),
+                                        anschlüsse,
+                                        (),
+                                        &(),
+                                        &mut (),
+                                    );
+                                    let ergebnis = match reserviert {
+                                        Ergebnis::Wert { anschluss, anschlüsse: _ } => {
+                                            let fließend =
+                                                anschluss.fließend() == Fließend::Fließend;
+                                            let sender = starte_streckenabschnitt_task(
+                                                task_executor.as_ref(),
+                                                name.clone(),
+                                                anschluss,
+                                                gui_sender,
+                                            );
+                                            let _ = registry
+                                                .borrow_mut()
+                                                .streckenabschnitte
+                                                .insert(name.clone(), sender);
+                                            Ok::<Status, String>(Status::Streckenabschnitt {
+                                                name,
+                                                fließend,
+                                            })
+                                        },
+                                        Ergebnis::WertMitWarnungen {
+                                            anschluss,
+                                            fehler: _,
+                                            anschlüsse: _,
+                                        } => {
+                                            let fließend =
+                                                anschluss.fließend() == Fließend::Fließend;
+                                            let sender = starte_streckenabschnitt_task(
+                                                task_executor.as_ref(),
+                                                name.clone(),
+                                                anschluss,
+                                                gui_sender,
+                                            );
+                                            let _ = registry
+                                                .borrow_mut()
+                                                .streckenabschnitte
+                                                .insert(name.clone(), sender);
+                                            Ok::<Status, String>(Status::Streckenabschnitt {
+                                                name,
+                                                fließend,
+                                            })
+                                        },
+                                        Ergebnis::Fehler { fehler, anschlüsse: _ } => {
+                                            Err(format!("{fehler:?}"))
+                                        },
+                                    };
+                                    let _ = antwort.beantworten(ergebnis);
+                                });
+                            },
+                            Befehl::StreckenabschnittEntfernen { name, antwort } => {
+                                let registry = registry.clone();
+                                let _task = executor_spawn.spawn(async move {
+                                    let sender =
+                                        registry.borrow_mut().streckenabschnitte.remove(&name);
+                                    if let Some(sender) = sender {
+                                        let (empfänger, entnehmen) = Antwort::neu();
+                                        let _ = sender
+                                            .send(StreckenabschnittBefehl::Entnehmen {
+                                                antwort: entnehmen,
+                                            })
+                                            .await;
+                                        let _ = empfänger.recv().await;
+                                    }
+                                    let _ = antwort.beantworten(Ok(()));
+                                });
+                            },
+                            Befehl::GleisSteuerung { gleis, antwort } => {
+                                let registry = registry.clone();
+                                let gleis_id = gleis.id();
+                                if let Some(sender) =
+                                    registry.borrow_mut().kontakte.remove(&gleis_id)
+                                {
+                                    let (empfänger, entnehmen) = Antwort::neu();
+                                    let _ = sender
+                                        .send(KontaktBefehl::Entnehmen { antwort: entnehmen })
+                                        .await;
+                                    let _ = empfänger.recv().await;
+                                }
+                                let _ = registry.borrow_mut().weichen.remove(&gleis_id);
+                                let _ = antwort.beantworten(Ok(Status::Kontakt {
+                                    name: "".to_owned(),
+                                    level: Level::Low,
+                                }));
+                            },
                             Befehl::Abbrechen(id) => {
                                 if let Some(task) = tasks.borrow_mut().remove(&id) {
                                     drop(task);

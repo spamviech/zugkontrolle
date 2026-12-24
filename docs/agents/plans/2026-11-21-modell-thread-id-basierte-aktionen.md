@@ -229,13 +229,13 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
   `Kontakt`: Callback sendet `KontaktBefehl::Ausgelöst(level)` an die eigene Queue (Sender wird beim Erzeugen übergeben; Channel vor dem Spawn des Tasks anlegen),
   `senders`/`letztes_level`/`anschluss` ohne Mutex, `registriere_trigger_*`/`warte_auf_trigger` entfernen; Waiter-Liste im Kontakt-Task;
   `Reserviere`-`MoveArg` ohne `SomeAktualisierenSender`. Das Anlegen der Kontakt-Queue, Spawn des Kontakt-Tasks und die Lebenszyklus-Aufrufer, die den Sender liefern, werden in E umgesetzt.
-- [-] **C – Async-Abläufe** (nach B): Geräte-Task-Abläufe gemäß Tabelle als `async fn` (Geschwindigkeit setzen/Umdrehen/Fahrtrichtung, Strom, Weiche schalten, Kontakt warten);
+- [x] **C – Async-Abläufe** (nach B): Geräte-Task-Abläufe gemäß Tabelle als `async fn` (Geschwindigkeit setzen/Umdrehen/Fahrtrichtung, Strom, Weiche schalten, Kontakt warten);
   Aktions-/Plan-Task (`async fn`: Befehl senden + Antwort, verschachtelter Plan, `endlosschleife`, `WartenFür`, Abbruch mit Aktions-Index);
   Status-Ereignisse nach jedem Teilschritt; `AusführungBeendet` am Ende.
-- [-] **D – GUI-Kopie** (nach B; parallel zu E möglich): `MitSteuerung`-Typen auf Anzeige-Typen umstellen (`Option<WeicheSerialisiert<..>>`, `KontaktAnzeige`, `GeschwindigkeitStatus`, `StreckenabschnittStatus`);
+- [x] **D – GUI-Kopie** (nach B; parallel zu E möglich): `MitSteuerung`-Typen auf Anzeige-Typen umstellen (`Option<WeicheSerialisiert<..>>`, `KontaktAnzeige`, `GeschwindigkeitStatus`, `StreckenabschnittStatus`);
   `MitRichtung`/`MitKontakt` für Anzeige-Typen; `Zustand`/`Gleis<T>` halten Kopie; `Gleise::{streckenabschnitt, geschwindigkeit, ..}`-Zugriffe und `draw` lesen die Kopie;
   `Nachricht::Modell(Ereignis)` aktualisiert die Kopie und löst Neuzeichnen aus.
-- [ ] **E – Lebenszyklus** (nach B; parallel zu D möglich): `Geschwindigkeit/Streckenabschnitt hinzufügen/entfernen`, `anschlüsse_anpassen`/`steuerung_aktualisieren` als Tasks im Modell:
+- [-] **E – Lebenszyklus** (nach B; parallel zu D möglich): `Geschwindigkeit/Streckenabschnitt hinzufügen/entfernen`, `anschlüsse_anpassen`/`steuerung_aktualisieren` als Tasks im Modell:
   altes Gerät per `Entnehmen` zurückholen, `Lager` synchron nutzen (Reservieren + Wiederherstellen, `SteuerungAktualisierenFehler` nach `modell`), neuen Geräte-Task spawnen, Registry aktualisieren,
   Gleis entfernen (`Befehl::GleisSteuerung{None}`), `laden` zweistufig (siehe Migration Notes), `speichern` aus der Kopie; Antworten per `Task::perform`.
 - [ ] **F – Anwendung/Klicks** (nach C, D und E): `Zugkontrolle` hält `ModellHandle`; `aktion_ausführen`/`async_aktion_ausführen` und das `lager`-Feld entfallen; Klicks (`gleise/update.rs`) und Widget (`AktionGeschwindigkeit` mit `Name`)
@@ -271,6 +271,21 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
 - [ ] Speichern, Anwendung neu starten, Laden: Anzeige/Pläne/Anschlüsse wie zuvor; Datei mit belegtem Pin liefert Ladefehler.
 - [ ] Alte (v4-)Datei mit Plan laden: Plan wird übernommen.
 - [ ] Beenden der Anwendung gibt die Pins frei (kein Hängen).
+
+## Post-processing Cleanup (after the current plan)
+
+- [ ] Replace the temporary `String` representation of Weichen-Richtungen in
+  `modell::Status::Weiche` and `steuerung::status::WeicheStatus`.
+  - Use type-correct direction enums instead of `format!("{richtung:?}")` and string matching.
+  - Separate status variants or add a typed Weichen-status enum if required by the
+    different direction types (`Gerade`, `Kurve`, `Dreiwege`, `SKurve`, `Kreuzung`).
+  - Update `weiche_task`, `modell_status`/`status_weiche`, tests, and any GUI lookup code.
+- [ ] Remove the TODO comment at `WeicheStatus.richtung` and replace remaining string-based
+  direction comparisons in the status path.
+- [ ] Add a unit test that verifies Weichen-status directions preserve the typed enum value
+  without string conversion.
+- [ ] Run `cargo fmt --check`, `cargo clippy --workspace --all-targets`, and
+  `cargo test --workspace` after the cleanup.
 
 ---
 

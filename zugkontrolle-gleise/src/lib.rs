@@ -390,20 +390,6 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     }
 }
 
-impl<AktualisierenNachricht: 'static + From<Aktualisieren> + Send> Gleise<AktualisierenNachricht> {
-    /// verknüpfe die Ids des Plans mit dem Namen `name` in die zugehörigen Steuerungen auf.
-    ///
-    /// Der erhaltene [`Plan`] ist ausführbar.
-    ///
-    /// ## Errors
-    ///
-    /// Es gibt keinen Plan mit dem Namen, oder eine referenzierte Geschwindigkeit,
-    /// ein Streckenabschnitt oder ein Gleis (oder dessen Steuerung) existiert nicht (mehr).
-    pub fn plan_verknüpfen(&self, name: &plan::Name) -> Result<Plan, VerknüpfenFehler> {
-        self.zustand.verknüpfe_plan(name, &self.sender)
-    }
-}
-
 impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     /// Assoziiere einen Streckenabschnitt mit einer Geschwindigkeit.
     /// Schlägt fehl, wenn der Streckenabschnitt nicht gefunden wurde.

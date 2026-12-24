@@ -165,6 +165,33 @@ impl MitName for KontaktAnzeige {
     }
 }
 
+impl Serialisiere<KontaktSerialisiert> for KontaktAnzeige {
+    fn serialisiere(&self) -> KontaktSerialisiert {
+        self.kontakt.clone().expect("KontaktAnzeige hält keine Serialisierung ohne Steuerung")
+    }
+
+    fn anschlüsse(self) -> Anschlüsse {
+        Anschlüsse::default()
+    }
+}
+
+impl Reserviere<KontaktAnzeige> for KontaktSerialisiert {
+    type MoveArg = ();
+    type MutRefArg = ();
+    type RefArg = ();
+
+    fn reserviere(
+        self,
+        _lager: &mut Lager,
+        anschlüsse: Anschlüsse,
+        _move_arg: Self::MoveArg,
+        _ref_arg: &Self::RefArg,
+        _mut_ref_arg: &mut Self::MutRefArg,
+    ) -> Ergebnis<KontaktAnzeige> {
+        Ergebnis::Wert { anschluss: KontaktAnzeige::neu(Some(self), None), anschlüsse }
+    }
+}
+
 impl KontaktSerialisiert {
     /// Erstelle einen neuen [`KontaktSerialisiert`].
     #[must_use]

@@ -8,7 +8,7 @@ use std::{
     convert::Infallible,
     fmt::Debug,
     sync::mpsc::{RecvError, Sender},
-    thread::{self, JoinHandle},
+    thread::JoinHandle,
     time::Duration,
 };
 
@@ -25,7 +25,7 @@ use crate::{
     steuerung::{
         self,
         aktualisieren::Steuerung,
-        geschwindigkeit::{self, AsyncAktion, Fahrtrichtung, Geschwindigkeit},
+        geschwindigkeit::{self, Fahrtrichtung, Geschwindigkeit},
         kontakt::Kontakt,
         streckenabschnitt::{self, Streckenabschnitt},
         weiche::{Weiche, WeicheSerialisiert},
@@ -239,43 +239,6 @@ pub struct Fehler {
     pub fehler: AktionFehler,
     /// Der Index des aufgetretenen Fehlers.
     pub aktion: usize,
-}
-
-impl Ausführen for Plan {
-    type Fehler = Fehler;
-
-    fn ausführen(&mut self, einstellungen: Einstellungen) -> Result<(), Self::Fehler> {
-        let Plan { aktionen, endlosschleife } = self;
-        let mut erstes = true;
-        while erstes || *endlosschleife {
-            erstes = false;
-            for (i, aktion) in aktionen.iter_mut().enumerate() {
-                aktion
-                    .ausführen(einstellungen.clone())
-                    .map_err(|fehler| Fehler { fehler, aktion: i })?;
-            }
-        }
-        Ok(())
-    }
-
-    fn async_ausführen<Nachricht: 'static + From<AsyncNachricht> + Send>(
-        &mut self,
-        einstellungen: Einstellungen,
-        sender: Sender<Nachricht>,
-    ) -> JoinHandle<()> {
-        let erzeuge_fehler_nachricht = |clone, fehler| {
-            AsyncNachricht::Fehler { titel: format!("{clone:?}"), nachricht: format!("{fehler:?}") }
-                .into()
-        };
-        let ausführen = Self::ausführen;
-        async_ausführen!(
-            sender,
-            Some(erzeuge_aktualisieren_nachricht),
-            erzeuge_fehler_nachricht,
-            "eines Plans",
-            ausführen(self, einstellungen)
-        )
-    }
 }
 
 /// Bündelt die Typen, mit denen ein Plan auf Steuerungen verweist.
@@ -679,42 +642,6 @@ pub enum AktionFehler {
     Ausführen(Box<Fehler>),
 }
 
-impl Ausführen for Aktion {
-    type Fehler = AktionFehler;
-
-    fn ausführen(&mut self, einstellungen: Einstellungen) -> Result<(), Self::Fehler> {
-        match self {
-            Aktion::Geschwindigkeit(aktion) => {
-                aktion.ausführen(einstellungen).map_err(AktionFehler::Geschwindigkeit)
-            },
-            Aktion::Streckenabschnitt(aktion) => {
-                aktion.ausführen_aux().map_err(AktionFehler::Streckenabschnitt)
-            },
-            Aktion::Schalten(aktion) => {
-                aktion.ausführen(einstellungen).map_err(AktionFehler::Schalten)
-            },
-            Aktion::Warten(aktion) => aktion.ausführen_aux().map_err(AktionFehler::Warten),
-            Aktion::Ausführen(plan) => plan
-                .ausführen(einstellungen)
-                .map_err(|fehler| AktionFehler::Ausführen(Box::new(fehler))),
-        }
-    }
-
-    fn async_ausführen<Nachricht: 'static + From<AsyncNachricht> + Send>(
-        &mut self,
-        einstellungen: Einstellungen,
-        sender: Sender<Nachricht>,
-    ) -> JoinHandle<()> {
-        match self {
-            Aktion::Geschwindigkeit(aktion) => aktion.async_ausführen(einstellungen, sender),
-            Aktion::Streckenabschnitt(aktion) => aktion.async_ausführen(einstellungen, sender),
-            Aktion::Schalten(aktion) => aktion.async_ausführen(einstellungen, sender),
-            Aktion::Warten(aktion) => aktion.async_ausführen(einstellungen, sender),
-            Aktion::Ausführen(plan) => plan.async_ausführen(einstellungen, sender),
-        }
-    }
-}
-
 /// Eine Aktion mit einer [`Geschwindigkeit`].
 ///
 /// Der Typ-Parameter `G` bestimmt, wie auf die [`Geschwindigkeit`] verwiesen wird.
@@ -771,95 +698,6 @@ impl<G> AktionGeschwindigkeit<G> {
     }
 }
 
-impl Ausführen for AktionGeschwindigkeit {
-    type Fehler = geschwindigkeit::Fehler;
-
-    fn ausführen(&mut self, einstellungen: Einstellungen) -> Result<(), Self::Fehler> {
-        match self {
-            AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit, wert } => geschwindigkeit
-                .geschwindigkeit(
-                    *wert,
-                    einstellungen.pwm_frequenz,
-                    einstellungen.verhältnis_fahrspannung_überspannung,
-                ),
-            AktionGeschwindigkeit::Umdrehen { geschwindigkeit } => geschwindigkeit
-                .umdrehen_allgemein(
-                    einstellungen.pwm_frequenz,
-                    einstellungen.verhältnis_fahrspannung_überspannung,
-                    einstellungen.stopp_zeit,
-                    einstellungen.umdrehen_zeit,
-                ),
-            AktionGeschwindigkeit::Fahrtrichtung { geschwindigkeit, fahrtrichtung } => {
-                geschwindigkeit.fahrtrichtung_allgemein(
-                    *fahrtrichtung,
-                    einstellungen.pwm_frequenz,
-                    einstellungen.verhältnis_fahrspannung_überspannung,
-                    einstellungen.stopp_zeit,
-                    einstellungen.umdrehen_zeit,
-                )
-            },
-        }
-    }
-
-    fn async_ausführen<Nachricht: 'static + From<AsyncNachricht> + Send>(
-        &mut self,
-        einstellungen: Einstellungen,
-        sender: Sender<Nachricht>,
-    ) -> JoinHandle<()> {
-        let erzeuge_aktualisieren_nachricht = || AsyncNachricht::Aktualisieren.into();
-        let titel = format!("{self:?}");
-        let erzeuge_fehler_nachricht =
-            |fehler| AsyncNachricht::Fehler { titel, nachricht: format!("{fehler:?}") }.into();
-        match self {
-            AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit, wert } => {
-                let wert = *wert;
-                let pwm_frequenz = einstellungen.pwm_frequenz;
-                let verhältnis_fahrspannung_überspannung =
-                    einstellungen.verhältnis_fahrspannung_überspannung;
-                let ausführen = Geschwindigkeit::geschwindigkeit;
-                async_ausführen!(
-                    sender,
-                    Some(erzeuge_aktualisieren_nachricht),
-                    |_clone, fehler| erzeuge_fehler_nachricht(fehler),
-                    "einer Geschwindigkeit-Aktion",
-                    ausführen(
-                        geschwindigkeit,
-                        wert,
-                        pwm_frequenz,
-                        verhältnis_fahrspannung_überspannung,
-                    )
-                )
-            },
-            AktionGeschwindigkeit::Umdrehen { geschwindigkeit } => geschwindigkeit
-                .async_umdrehen_allgemein(
-                    einstellungen.pwm_frequenz,
-                    einstellungen.verhältnis_fahrspannung_überspannung,
-                    einstellungen.stopp_zeit,
-                    einstellungen.umdrehen_zeit,
-                    AsyncAktion {
-                        sender,
-                        erzeuge_aktualisieren_nachricht: Some(erzeuge_aktualisieren_nachricht),
-                        erzeuge_fehler_nachricht: |_clone, fehler| erzeuge_fehler_nachricht(fehler),
-                    },
-                ),
-            AktionGeschwindigkeit::Fahrtrichtung { geschwindigkeit, fahrtrichtung } => {
-                geschwindigkeit.async_fahrtrichtung_allgemein(
-                    *fahrtrichtung,
-                    einstellungen.pwm_frequenz,
-                    einstellungen.verhältnis_fahrspannung_überspannung,
-                    einstellungen.stopp_zeit,
-                    einstellungen.umdrehen_zeit,
-                    AsyncAktion {
-                        sender,
-                        erzeuge_aktualisieren_nachricht: Some(erzeuge_aktualisieren_nachricht),
-                        erzeuge_fehler_nachricht: |_clone, fehler| erzeuge_fehler_nachricht(fehler),
-                    },
-                )
-            },
-        }
-    }
-}
-
 /// Eine Aktion mit einem [`Streckenabschnitt`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AktionStreckenabschnitt<S = Steuerung<Streckenabschnitt>> {
@@ -870,21 +708,6 @@ pub enum AktionStreckenabschnitt<S = Steuerung<Streckenabschnitt>> {
         /// Wird der Strom an- oder abgestellt.
         fließend: Fließend,
     },
-}
-
-impl_ausführen_simple! {
-    AktionStreckenabschnitt,
-    ausführen_aux,
-    zugkontrolle_anschluss::Fehler,
-    "einer Streckenabschnitt-Aktion"
-}
-
-impl AktionStreckenabschnitt {
-    /// Schalte den Strom für einen [`Streckenabschnitt`] an oder aus.
-    fn ausführen_aux(&mut self) -> Result<(), zugkontrolle_anschluss::Fehler> {
-        let AktionStreckenabschnitt::Strom { streckenabschnitt, fließend } = self;
-        streckenabschnitt.as_mut().strom(*fließend)
-    }
 }
 
 /// Eine Aktion mit einer [`Weiche`].
@@ -904,37 +727,6 @@ pub enum AnyAktionSchalten<
     SchalteDreiwege(AktionSchalten<Dreiwege, weiche::dreiwege::Richtung>),
 }
 
-impl Ausführen for AnyAktionSchalten {
-    type Fehler = zugkontrolle_anschluss::Fehler;
-
-    fn ausführen(&mut self, einstellungen: Einstellungen) -> Result<(), Self::Fehler> {
-        match self {
-            AnyAktionSchalten::SchalteGerade(aktion) => aktion.ausführen(einstellungen)?,
-            AnyAktionSchalten::SchalteKurve(aktion) => aktion.ausführen(einstellungen)?,
-            AnyAktionSchalten::SchalteDreiwege(aktion) => aktion.ausführen(einstellungen)?,
-        }
-        Ok(())
-    }
-
-    fn async_ausführen<Nachricht: 'static + From<AsyncNachricht> + Send>(
-        &mut self,
-        einstellungen: Einstellungen,
-        sender: Sender<Nachricht>,
-    ) -> JoinHandle<()> {
-        match self {
-            AnyAktionSchalten::SchalteGerade(aktion) => {
-                aktion.async_ausführen(einstellungen, sender)
-            },
-            AnyAktionSchalten::SchalteKurve(aktion) => {
-                aktion.async_ausführen(einstellungen, sender)
-            },
-            AnyAktionSchalten::SchalteDreiwege(aktion) => {
-                aktion.async_ausführen(einstellungen, sender)
-            },
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 /// Schalten einer [`Weiche`].
 pub struct AktionSchalten<Weiche, Richtung> {
@@ -942,40 +734,6 @@ pub struct AktionSchalten<Weiche, Richtung> {
     pub weiche: Weiche,
     /// Die neue Richtung.
     pub richtung: Richtung,
-}
-
-impl<Anschlüsse, T, Richtung> Ausführen
-    for AktionSchalten<Steuerung<Weiche<T, Anschlüsse>>, Richtung>
-where
-    T: 'static + Debug + Clone + steuerung::weiche::Steuerung<Richtung> + Send,
-    Richtung: 'static + Debug + Clone + Send,
-    Anschlüsse: 'static + Debug + Nachschlagen<Richtung, OutputAnschluss> + Send,
-{
-    type Fehler = zugkontrolle_anschluss::Fehler;
-
-    fn ausführen(&mut self, einstellungen: Einstellungen) -> Result<(), Self::Fehler> {
-        let AktionSchalten { weiche, richtung } = self;
-        weiche.as_mut().schalten(richtung.clone(), einstellungen.schalten_zeit)
-    }
-
-    fn async_ausführen<Nachricht: 'static + From<AsyncNachricht> + Send>(
-        &mut self,
-        einstellungen: Einstellungen,
-        sender: Sender<Nachricht>,
-    ) -> JoinHandle<()> {
-        let erzeuge_aktualisieren_nachricht = || AsyncNachricht::Aktualisieren.into();
-        let titel = format!("{self:?}");
-        let erzeuge_fehler_nachricht =
-            |fehler| AsyncNachricht::Fehler { titel, nachricht: format!("{fehler:?}") }.into();
-        let AktionSchalten { weiche, richtung } = self;
-        weiche.as_mut().async_schalten(
-            richtung.clone(),
-            einstellungen.schalten_zeit,
-            sender,
-            Some(erzeuge_aktualisieren_nachricht),
-            erzeuge_fehler_nachricht,
-        )
-    }
 }
 
 /// Eine Warte-Aktion.
@@ -992,22 +750,6 @@ pub enum AktionWarten<K = Steuerung<Kontakt>> {
         /// Die Wartezeit.
         zeit: Duration,
     },
-}
-
-impl_ausführen_simple! {AktionWarten, ausführen_aux, RecvError, "einer Warte-Aktion"}
-
-impl AktionWarten {
-    /// Warte auf das [`Trigger`](crate::anschluss::trigger::Trigger)-Event eines Kontaktes,
-    /// oder bis eine bestimmte [`Zeitspanne`](Duration) abgelaufen ist.
-    fn ausführen_aux(&mut self) -> Result<(), RecvError> {
-        match self {
-            AktionWarten::WartenAuf { kontakt } => {
-                let _ = kontakt.as_mut().warte_auf_trigger()?;
-            },
-            AktionWarten::WartenFür { zeit } => thread::sleep(*zeit),
-        }
-        Ok(())
-    }
 }
 
 impl<S> AktionStreckenabschnitt<S> {

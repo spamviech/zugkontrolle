@@ -164,6 +164,12 @@ pub struct WeicheSerialisiert<Richtung, Anschlüsse> {
     pub anschlüsse: Anschlüsse,
 }
 
+impl<Richtung, Anschlüsse> MitName for WeicheSerialisiert<Richtung, Anschlüsse> {
+    fn name(&self) -> Option<&str> {
+        Some(self.name.0.as_str())
+    }
+}
+
 impl<Richtung, Anschlüsse> WeicheSerialisiert<Richtung, Anschlüsse> {
     /// Erstelle eine neue [`WeicheSerialisiert`].
     pub fn neu(name: Name, richtung: Richtung, anschlüsse: Anschlüsse) -> Self {
@@ -186,6 +192,41 @@ where
 
     fn anschlüsse(self) -> Anschlüsse {
         self.anschlüsse.anschlüsse()
+    }
+}
+
+impl<Richtung, A> Serialisiere<WeicheSerialisiert<Richtung, A>> for WeicheSerialisiert<Richtung, A>
+where
+    Richtung: Clone,
+    A: Clone,
+{
+    fn serialisiere(&self) -> WeicheSerialisiert<Richtung, A> {
+        self.clone()
+    }
+
+    fn anschlüsse(self) -> Anschlüsse {
+        Anschlüsse::default()
+    }
+}
+
+impl<Richtung, A> Reserviere<WeicheSerialisiert<Richtung, A>> for WeicheSerialisiert<Richtung, A>
+where
+    Richtung: Clone,
+    A: Clone,
+{
+    type MoveArg = ();
+    type MutRefArg = ();
+    type RefArg = ();
+
+    fn reserviere(
+        self,
+        _lager: &mut Lager,
+        anschlüsse: Anschlüsse,
+        _move_arg: Self::MoveArg,
+        _ref_arg: &Self::RefArg,
+        _mut_ref_arg: &mut Self::MutRefArg,
+    ) -> de_serialisieren::Ergebnis<WeicheSerialisiert<Richtung, A>> {
+        de_serialisieren::Ergebnis::Wert { anschluss: self, anschlüsse }
     }
 }
 

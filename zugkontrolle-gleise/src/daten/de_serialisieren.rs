@@ -207,8 +207,7 @@ fn reserviere_anschlüsse<T, S, Ss>(
 where
     T: 'static + MitSteuerung<Steuerung = Option<S>, Serialisiert = Option<Ss>>,
     S: Serialisiere<Ss>,
-    Ss: Reserviere<S, RefArg = (), MutRefArg = ()>,
-    <Ss as Reserviere<S>>::MoveArg: Clone,
+    Ss: Reserviere<S, MoveArg = (), RefArg = (), MutRefArg = ()>,
     <T as MitSteuerung>::SelfUnit: Zeichnen<()>,
     AnyDefinitionId: From<DefinitionId<T>>,
     AnyGleisDefinitionId: From<(GleisId<T>, DefinitionId<T>)>,
@@ -355,8 +354,6 @@ impl GleiseDatenSerialisiert {
             s_kurven_weichen,
             kreuzungen,
         } = self;
-        let aktualisieren_sender = SomeAktualisierenSender::from((sender.clone(), Nachricht::from));
-
         let mut rstern_elemente = Vec::new();
 
         /// Reserviere die Anschlüsse der jeweiligen für alle `$gleise` mit dem `$steuerung`-Ident.
@@ -371,7 +368,7 @@ impl GleiseDatenSerialisiert {
                     laden_fehler,
                     &mut bekannte_ids.$gleise,
                     &bekannte_ids.definitionen.$gleise,
-                    &aktualisieren_sender,
+                    &(),
                 );
                 rstern_elemente.extend(neue_rstern_elemente);
             )*};
@@ -1217,6 +1214,18 @@ mod test {
                 .fließend,
             Fließend::Fließend
         );
+
+        zustand.modell_status(&Ereignis::Status(Status::Kontakt {
+            name: "Kontakt".to_owned(),
+            level: zugkontrolle_anschluss::level::Level::High,
+        }));
+        let kontakt_level = zustand
+            .gleise
+            .geraden
+            .values()
+            .find_map(|(gleis, _rectangle)| gleis.steuerung.as_ref()?.level)
+            .expect("Kontakt-Level aktualisiert");
+        assert_eq!(kontakt_level, zugkontrolle_anschluss::level::Level::High);
     }
 
     #[test]
@@ -1264,53 +1273,5 @@ mod test {
             "{fehler:?}"
         );
         assert!(zustand.pläne.is_empty(), "Plan mit unbekannter Referenz wird übersprungen.");
-    }
-
-    #[test]
-    fn verknüpfe_findet_handles() {
-        let _sperre = sperre_pins();
-        let (sender, _empfänger) = channel();
-        let (mut zustand, fehler) = lade(test_zustand(GERADE_ID), &sender);
-        assert!(fehler.is_empty(), "{fehler:?}");
-
-        let plan = zustand.verknüpfe_plan(&plan_name(), &sender).expect("Plan verknüpfbar");
-        assert_eq!(plan.aktionen.len(), 3);
-        assert!(matches!(
-            zustand.verknüpfe_plan(&plan::Name("Unbekannt".into()), &sender),
-            Err(VerknüpfenFehler::PlanNichtGefunden(_))
-        ));
-
-        // Gleis entfernt.
-        let plan_id = zustand.pläne.get(&plan_name()).expect("Plan bekannt").clone();
-        let gleis = match plan_id.aktionen.last() {
-            Some(AktionEnum::Warten(AktionWarten::WartenAuf {
-                kontakt: KontaktId::Gerade(gleis),
-            })) => Some(gleis.clone()),
-            _ => None,
-        }
-        .expect("Warten-Aktion auf Kontakt einer Gerade erwartet");
-        let _gleis = zustand.entfernen(AnyId::from(gleis)).expect("Gleis entfernen");
-        assert!(matches!(
-            zustand.verknüpfe(&plan_id, &sender),
-            Err(VerknüpfenFehler::GleisNichtGefunden(_))
-        ));
-
-        // Streckenabschnitt entfernt.
-        let _streckenabschnitt = zustand
-            .streckenabschnitt_entfernen(&streckenabschnitt_name())
-            .expect("Streckenabschnitt entfernen");
-        assert!(matches!(
-            zustand.verknüpfe(&plan_id, &sender),
-            Err(VerknüpfenFehler::StreckenabschnittNichtGefunden(_))
-        ));
-
-        // Geschwindigkeit entfernt.
-        let _geschwindigkeit = zustand
-            .geschwindigkeit_entfernen(&geschwindigkeit_name())
-            .expect("Geschwindigkeit entfernen");
-        assert!(matches!(
-            zustand.verknüpfe(&plan_id, &sender),
-            Err(VerknüpfenFehler::GeschwindigkeitNichtGefunden(_))
-        ));
     }
 }
