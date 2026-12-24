@@ -37,7 +37,7 @@ use crate::{
             Name as StreckenabschnittName, Streckenabschnitt, StreckenabschnittSerialisiert,
         },
         weiche::Name as WeicheName,
-        weiche::{Steuerung as WeichenSteuerung, Weiche},
+        weiche::{MitRichtung, Steuerung as WeichenSteuerung, Weiche, WeicheSerialisiert},
     },
 };
 
@@ -152,7 +152,10 @@ pub enum Befehl {
     /// Einen Streckenabschnitt entfernen.
     StreckenabschnittEntfernen { name: StreckenabschnittName, antwort: Antwort<Result<(), String>> },
     /// Die Steuerung eines Gleises anpassen oder entfernen.
-    GleisSteuerung { gleis: AnyIdSteuerungSerialisiert, antwort: Antwort<Result<Status, String>> },
+    GleisSteuerung {
+        gleis: AnyIdSteuerungSerialisiert,
+        antwort: Antwort<Result<Option<Status>, String>>,
+    },
     /// Eine einzelne Id-basierte Aktion ausführen.
     AktionAusführen { id: AusführungsId, aktion: AktionMitIds, einstellungen: Einstellungen },
     /// Einen Id-basierten Plan ausführen.

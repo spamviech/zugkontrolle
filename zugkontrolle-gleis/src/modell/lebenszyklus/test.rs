@@ -8,6 +8,119 @@ use zugkontrolle_anschluss::trigger::Trigger;
 use zugkontrolle_id::GleisId;
 
 #[test]
+fn gleis_weichen_steuerung_hinzufügen_und_entfernen() {
+    let _sperre = sperre_pins();
+    let lager = Arc::new(RwLock::new(lager()));
+    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let modell = Modell::starten(Arc::clone(&lager), gui_sender);
+    let id = GleisId::<crate::weiche::gerade::Weiche>::neu().expect("GleisId verfügbar");
+    let serialisiert = WeicheSerialisiert::neu(
+        WeicheName("Weiche-Lifecycle".to_owned()),
+        crate::weiche::gerade::Richtung::Gerade,
+        crate::weiche::gerade::RichtungAnschlüsseSerialisiert {
+            gerade: zugkontrolle_anschluss::OutputSerialisiert::Pin {
+                pin: 9,
+                polarität: zugkontrolle_anschluss::polarität::Polarität::Normal,
+            },
+            kurve: zugkontrolle_anschluss::OutputSerialisiert::Pin {
+                pin: 10,
+                polarität: zugkontrolle_anschluss::polarität::Polarität::Normal,
+            },
+        },
+    );
+    let (empfänger, antwort) = Antwort::neu();
+    modell
+        .try_send(Befehl::GleisSteuerung {
+            gleis: AnyIdSteuerungSerialisiert::Weiche(id.clone(), Some(serialisiert)),
+            antwort,
+        })
+        .expect("Weichen-Hinzufügen gesendet");
+    assert!(matches!(
+        smol::block_on(empfänger.recv()).expect("Weichen-Hinzufügen Antwort"),
+        Ok(Some(Status::Weiche { name, richtung }))
+            if name.0 == "Weiche-Lifecycle" && richtung == "Gerade"
+    ));
+
+    let (empfänger, antwort) = Antwort::neu();
+    modell
+        .try_send(Befehl::GleisSteuerung {
+            gleis: AnyIdSteuerungSerialisiert::Weiche(id, None),
+            antwort,
+        })
+        .expect("Weichen-Entfernen gesendet");
+    assert!(matches!(
+        smol::block_on(empfänger.recv()).expect("Weichen-Entfernen Antwort"),
+        Ok(None)
+    ));
+    let mut lager = lager.write();
+    let _gerade_pin_frei = lager.reserviere_pin(9).expect("Weichen-Pin freigegeben");
+    let _kurven_pin_frei = lager.reserviere_pin(10).expect("Weichen-Pin freigegeben");
+}
+
+#[test]
+fn weichensteuerung_wird_bei_reservierungsfehler_wiederhergestellt() {
+    let _sperre = sperre_pins();
+    let lager = Arc::new(RwLock::new(lager()));
+    let belegt = lager.write().reserviere_pin(11).expect("Pin für Fehlversuch reserviert");
+    let id = GleisId::<crate::weiche::gerade::Weiche>::neu().expect("GleisId verfügbar");
+    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let modell = Modell::starten(Arc::clone(&lager), gui_sender);
+    let serialisiert = |name: &str, gerade, kurve| {
+        WeicheSerialisiert::neu(
+            WeicheName(name.to_owned()),
+            crate::weiche::gerade::Richtung::Gerade,
+            crate::weiche::gerade::RichtungAnschlüsseSerialisiert {
+                gerade: zugkontrolle_anschluss::OutputSerialisiert::Pin {
+                    pin: gerade,
+                    polarität: zugkontrolle_anschluss::polarität::Polarität::Normal,
+                },
+                kurve: zugkontrolle_anschluss::OutputSerialisiert::Pin {
+                    pin: kurve,
+                    polarität: zugkontrolle_anschluss::polarität::Polarität::Normal,
+                },
+            },
+        )
+    };
+
+    let (empfänger, antwort) = Antwort::neu();
+    modell
+        .try_send(Befehl::GleisSteuerung {
+            gleis: AnyIdSteuerungSerialisiert::Weiche(
+                id.clone(),
+                Some(serialisiert("Ursprüngliche Weiche", 9, 10)),
+            ),
+            antwort,
+        })
+        .expect("Erste Weichensteuerung gesendet");
+    assert!(smol::block_on(empfänger.recv()).expect("Antwort").is_ok());
+
+    let (empfänger, antwort) = Antwort::neu();
+    modell
+        .try_send(Befehl::GleisSteuerung {
+            gleis: AnyIdSteuerungSerialisiert::Weiche(
+                id.clone(),
+                Some(serialisiert("Fehlgeschlagene Weiche", 11, 12)),
+            ),
+            antwort,
+        })
+        .expect("Fehlerhafte Anpassung gesendet");
+    assert!(smol::block_on(empfänger.recv()).expect("Antwort").is_err());
+
+    let (empfänger, antwort) = Antwort::neu();
+    modell
+        .try_send(Befehl::GleisSteuerung {
+            gleis: AnyIdSteuerungSerialisiert::Weiche(id, None),
+            antwort,
+        })
+        .expect("Wiederhergestellte Steuerung entfernen");
+    assert!(matches!(smol::block_on(empfänger.recv()).expect("Antwort"), Ok(None)));
+    let mut lager = lager.write();
+    let _gerade_wieder_frei = lager.reserviere_pin(9).expect("Alter Pin wurde wiederhergestellt");
+    let _kurve_wieder_frei = lager.reserviere_pin(10).expect("Alter Pin wurde wiederhergestellt");
+    drop(belegt);
+}
+
+#[test]
 fn warten_auf_kontakt_trigger() {
     let _sperre = sperre_pins();
     let mut lager = lager();
@@ -75,7 +188,7 @@ fn gleis_kontakt_steuerung_hinzufügen_und_entfernen() {
         .expect("Kontakt-Hinzufügen gesendet");
     assert!(matches!(
         smol::block_on(empfänger.recv()).expect("Kontakt-Hinzufügen Antwort"),
-        Ok(Status::Kontakt { name, .. }) if name == "Kontakt-Lifecycle"
+        Ok(Some(Status::Kontakt { name, .. })) if name == "Kontakt-Lifecycle"
     ));
 
     let (empfänger, antwort) = Antwort::neu();
@@ -88,5 +201,6 @@ fn gleis_kontakt_steuerung_hinzufügen_und_entfernen() {
     let _status = smol::block_on(empfänger.recv())
         .expect("Kontakt-Entfernen Antwort")
         .expect("Kontakt entfernt");
+    assert!(matches!(_status, None));
     let _pin_wieder_frei = lager.write().reserviere_pin(pin).expect("Kontakt-Pin freigegeben");
 }

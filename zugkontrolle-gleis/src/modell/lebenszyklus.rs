@@ -196,7 +196,7 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
     lager: Arc<RwLock<Lager>>,
     executor: Rc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
-) -> Result<Status, String> {
+) -> Result<Option<Status>, String> {
     let alt = registry.borrow_mut().kontakte.remove(&id);
     let mut alt_serialisiert = None;
     let anschlüsse = if let Some(sender) = alt {
@@ -214,7 +214,7 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
     };
 
     let Some(serialisiert) = serialisiert else {
-        return Ok(Status::Kontakt { name: String::new(), level: Level::Low });
+        return Ok(None);
     };
     let name = serialisiert.name.0.clone();
     let (sender, empfänger) = channel::unbounded();
@@ -229,7 +229,7 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
                 .unwrap_or(Level::Low);
             starte_kontakt_task(executor.as_ref(), anschluss, empfänger, gui_sender);
             let _ = registry.borrow_mut().kontakte.insert(id, sender);
-            Ok(Status::Kontakt { name, level })
+            Ok(Some(Status::Kontakt { name, level }))
         },
         Ergebnis::Fehler { fehler, anschlüsse } => {
             let mut meldung = format!("{fehler:?}");
@@ -262,46 +262,134 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
     }
 }
 
-async fn gleis_steuerung_entfernen(registry: Rc<RefCell<Registry>>, gleis_id: AnyId) -> Status {
-    let kontakt = registry.borrow_mut().kontakte.remove(&gleis_id);
-    if let Some(sender) = kontakt {
+async fn weiche_steuerung_aktualisieren<Nachricht, T, R, A, Serialisiert>(
+    serialisiert: Option<WeicheSerialisiert<T, Serialisiert>>,
+    alt: Option<channel::Sender<WeicheBefehl<R, Weiche<T, A>>>>,
+    lager: Arc<RwLock<Lager>>,
+    executor: Rc<LocalExecutor<'static>>,
+    gui_sender: Sender<Nachricht>,
+) -> Result<
+    Option<(Status, channel::Sender<WeicheBefehl<R, Weiche<T, A>>>)>,
+    (String, Option<channel::Sender<WeicheBefehl<R, Weiche<T, A>>>>),
+>
+where
+    Nachricht: From<Ereignis> + 'static,
+    T: WeichenSteuerung<R> + MitRichtung<R> + Clone + Debug + 'static,
+    R: Clone + Debug + 'static,
+    A: zugkontrolle_typen::nachschlagen::Nachschlagen<R, zugkontrolle_anschluss::OutputAnschluss>
+        + Serialisiere<Serialisiert>
+        + 'static,
+    Serialisiert: Clone + Reserviere<A, MoveArg = (), RefArg = (), MutRefArg = ()>,
+{
+    let mut alt_serialisiert = None;
+    let anschlüsse = if let Some(sender) = alt {
         let (empfänger, entnehmen) = Antwort::neu();
-        let _ = sender.send(KontaktBefehl::Entnehmen { antwort: entnehmen }).await;
-        let _ = empfänger.recv().await;
+        sender
+            .send(WeicheBefehl::Entnehmen { antwort: entnehmen })
+            .await
+            .map_err(|_| ("Weichen-Task wurde beendet".to_owned(), None))?;
+        let gerät = empfänger
+            .recv()
+            .await
+            .map_err(|_| ("Weichen-Task hat nicht geantwortet".to_owned(), None))?;
+        alt_serialisiert = Some(gerät.serialisiere());
+        gerät.anschlüsse()
+    } else {
+        Anschlüsse::default()
+    };
+
+    let Some(serialisiert) = serialisiert else {
+        return Ok(None);
+    };
+    let name = serialisiert.name.clone();
+    let status_richtung = serialisiert
+        .richtung
+        .aktuelle_richtung()
+        .map_or_else(|| format!("{:?}", serialisiert.richtung), |richtung| format!("{richtung:?}"));
+    let reserviert = serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ());
+    match reserviert {
+        Ergebnis::Wert { anschluss, .. } | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+            let sender = starte_weiche_task(executor.as_ref(), name.clone(), anschluss, gui_sender);
+            Ok(Some((Status::Weiche { name, richtung: status_richtung }, sender)))
+        },
+        Ergebnis::Fehler { fehler, anschlüsse } => {
+            let mut meldung = format!("{fehler:?}");
+            if let Some(alt_serialisiert) = alt_serialisiert {
+                let alt_name = alt_serialisiert.name.clone();
+                match alt_serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ())
+                {
+                    Ergebnis::Wert { anschluss, .. }
+                    | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+                        let sender = starte_weiche_task(
+                            executor.as_ref(),
+                            alt_name,
+                            anschluss,
+                            gui_sender.clone(),
+                        );
+                        return Err((meldung, Some(sender)));
+                    },
+                    Ergebnis::Fehler { fehler, .. } => {
+                        meldung.push_str(&format!("; Wiederherstellen fehlgeschlagen: {fehler:?}"));
+                    },
+                }
+            }
+            Err((meldung, None))
+        },
     }
-    let weiche = registry.borrow_mut().weichen.remove(&gleis_id);
-    match weiche {
-        Some(WeicheSender::Gerade(sender)) => {
-            let (empfänger, entnehmen) = Antwort::neu();
-            if sender.send(WeicheBefehl::Entnehmen { antwort: entnehmen }).await.is_ok() {
-                let _ = empfänger.recv().await;
-            }
-        },
-        Some(WeicheSender::Kurve(sender)) => {
-            let (empfänger, entnehmen) = Antwort::neu();
-            if sender.send(WeicheBefehl::Entnehmen { antwort: entnehmen }).await.is_ok() {
-                let _ = empfänger.recv().await;
-            }
-        },
-        Some(WeicheSender::Dreiwege(sender)) => {
-            let (empfänger, entnehmen) = Antwort::neu();
-            if sender.send(WeicheBefehl::Entnehmen { antwort: entnehmen }).await.is_ok() {
-                let _ = empfänger.recv().await;
-            }
-        },
-        None => {},
-    }
-    Status::Kontakt { name: String::new(), level: Level::Low }
 }
 
 async fn gleis_steuerung_verarbeiten<Nachricht: From<Ereignis> + 'static>(
     gleis: AnyIdSteuerungSerialisiert,
-    antwort: Antwort<Result<Status, String>>,
+    antwort: Antwort<Result<Option<Status>, String>>,
     registry: Rc<RefCell<Registry>>,
     lager: Arc<RwLock<Lager>>,
     executor: Rc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) {
+    macro_rules! weiche_steuerung_verarbeiten {
+        ($id:expr, $serialisiert:expr, $typ:ident) => {{
+            let gleis_id = AnyId::from($id);
+            let alt = match registry.borrow_mut().weichen.remove(&gleis_id) {
+                Some(WeicheSender::$typ(sender)) => Ok(Some(sender)),
+                None => Ok(None),
+                Some(anderer) => {
+                    let _ = registry.borrow_mut().weichen.insert(gleis_id.clone(), anderer);
+                    Err("Unerwarteter Weichen-Typ in Registry".to_owned())
+                },
+            };
+            match alt {
+                Err(fehler) => Err(fehler),
+                Ok(alt) => match weiche_steuerung_aktualisieren(
+                    $serialisiert,
+                    alt,
+                    lager.clone(),
+                    executor.clone(),
+                    gui_sender.clone(),
+                )
+                .await
+                {
+                    Ok(Some((status, sender))) => {
+                        let _ = registry
+                            .borrow_mut()
+                            .weichen
+                            .insert(gleis_id, WeicheSender::$typ(sender));
+                        Ok(Some(status))
+                    },
+                    Ok(None) => Ok(None),
+                    Err((fehler, wiederhergestellt)) => {
+                        if let Some(sender) = wiederhergestellt {
+                            let _ = registry
+                                .borrow_mut()
+                                .weichen
+                                .insert(gleis_id, WeicheSender::$typ(sender));
+                        }
+                        Err(fehler)
+                    },
+                },
+            }
+        }};
+    }
+
     let ergebnis = match gleis {
         AnyIdSteuerungSerialisiert::Gerade(id, serialisiert) => {
             kontakt_steuerung_aktualisieren(
@@ -326,39 +414,19 @@ async fn gleis_steuerung_verarbeiten<Nachricht: From<Ereignis> + 'static>(
             .await
         },
         AnyIdSteuerungSerialisiert::Weiche(id, serialisiert) => {
-            if serialisiert.is_some() {
-                Err("Weichensteuerungen sind noch nicht implementiert".to_owned())
-            } else {
-                Ok(gleis_steuerung_entfernen(registry, AnyId::from(id)).await)
-            }
-        },
-        AnyIdSteuerungSerialisiert::KurvenWeiche(id, serialisiert) => {
-            if serialisiert.is_some() {
-                Err("Weichensteuerungen sind noch nicht implementiert".to_owned())
-            } else {
-                Ok(gleis_steuerung_entfernen(registry, AnyId::from(id)).await)
-            }
-        },
-        AnyIdSteuerungSerialisiert::DreiwegeWeiche(id, serialisiert) => {
-            if serialisiert.is_some() {
-                Err("Weichensteuerungen sind noch nicht implementiert".to_owned())
-            } else {
-                Ok(gleis_steuerung_entfernen(registry, AnyId::from(id)).await)
-            }
+            weiche_steuerung_verarbeiten!(id, serialisiert, Gerade)
         },
         AnyIdSteuerungSerialisiert::SKurvenWeiche(id, serialisiert) => {
-            if serialisiert.is_some() {
-                Err("Weichensteuerungen sind noch nicht implementiert".to_owned())
-            } else {
-                Ok(gleis_steuerung_entfernen(registry, AnyId::from(id)).await)
-            }
+            weiche_steuerung_verarbeiten!(id, serialisiert, Gerade)
         },
         AnyIdSteuerungSerialisiert::Kreuzung(id, serialisiert) => {
-            if serialisiert.is_some() {
-                Err("Weichensteuerungen sind noch nicht implementiert".to_owned())
-            } else {
-                Ok(gleis_steuerung_entfernen(registry, AnyId::from(id)).await)
-            }
+            weiche_steuerung_verarbeiten!(id, serialisiert, Gerade)
+        },
+        AnyIdSteuerungSerialisiert::KurvenWeiche(id, serialisiert) => {
+            weiche_steuerung_verarbeiten!(id, serialisiert, Kurve)
+        },
+        AnyIdSteuerungSerialisiert::DreiwegeWeiche(id, serialisiert) => {
+            weiche_steuerung_verarbeiten!(id, serialisiert, Dreiwege)
         },
     };
     let _ = antwort.beantworten(ergebnis);
