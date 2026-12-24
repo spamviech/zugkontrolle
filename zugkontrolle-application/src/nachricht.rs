@@ -198,6 +198,13 @@ pub enum Nachricht {
     EntferneSpeichernFarbe(Instant),
     /// Laden aus dem übergebenen Pfad.
     Laden(String),
+    /// Modell-Thread hat das Reservieren der geladenen Hardware beendet.
+    LadenAbgeschlossen {
+        /// Pfad der geladenen Datei.
+        pfad: String,
+        /// Initialstatus oder Fehler aus dem Modell-Thread.
+        ergebnis: Result<zugkontrolle_modell::LadenErgebnis, String>,
+    },
     /// Eine Aktion einer [Geschwindigkeit](crate::steuerung::geschwindigkeit::Geschwindigkeit) im
     /// [`Fahren`](Modus::Fahren)-Modus.
     AktionGeschwindigkeit(AktionGeschwindigkeit),

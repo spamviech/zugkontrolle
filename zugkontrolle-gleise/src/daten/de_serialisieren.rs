@@ -970,7 +970,7 @@ mod test {
     use zugkontrolle_argumente::I2cSettings;
     use zugkontrolle_gleis::{
         gerade::GeradeUnit,
-        id::AnyId,
+        id::{AnyId, AnyIdSteuerungSerialisiert},
         steuerung::{
             aktualisieren::Aktualisieren,
             geschwindigkeit::{self, GeschwindigkeitSerialisiert, MittelleiterSerialisiert},
@@ -1183,6 +1183,25 @@ mod test {
             .find_map(|(gleis, _rectangle)| gleis.steuerung.as_ref()?.level)
             .expect("Kontakt-Level aktualisiert");
         assert_eq!(kontakt_level, zugkontrolle_anschluss::level::Level::High);
+    }
+
+    #[test]
+    fn laden_daten_enthalten_hardware_kopien() {
+        let _sperre = sperre_pins();
+        let (sender, _empfänger) = channel();
+        let (zustand, fehler) = lade(test_zustand(GERADE_ID), &sender);
+        assert!(fehler.is_empty(), "{fehler:?}");
+
+        let daten = zustand.laden_daten();
+        assert_eq!(daten.geschwindigkeiten.len(), 1);
+        assert_eq!(daten.geschwindigkeiten[0].0, geschwindigkeit_name());
+        assert_eq!(daten.streckenabschnitte.len(), 1);
+        assert_eq!(daten.streckenabschnitte[0].0, streckenabschnitt_name());
+        assert!(matches!(
+            daten.gleis_steuerungen.as_slice(),
+            [AnyIdSteuerungSerialisiert::Gerade(_, Some(kontakt))]
+                if kontakt.name.0 == "Kontakt"
+        ));
     }
 
     #[test]

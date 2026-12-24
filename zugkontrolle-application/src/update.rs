@@ -105,93 +105,62 @@ impl Zugkontrolle {
         self.streckenabschnitt_aktuell = streckenabschnitt;
     }
 
-    /// Füge einen neuen [`Streckenabschnitt`] hinzu.
+    /// Füge einen Streckenabschnitt hinzu oder passe ihn über den Modell-Thread an.
     pub fn streckenabschnitt_hinzufügen(
         &mut self,
         geschwindigkeit: Option<geschwindigkeit::Name>,
         name: &streckenabschnitt::Name,
         farbe: Farbe,
         anschluss_definition: OutputSerialisiert,
-    ) {
-        use Ergebnis::{Fehler, Wert, WertMitWarnungen};
+    ) -> Task<Nachricht> {
+        let serialisiert = Streckenabschnitt::neu_serialisiert(farbe, anschluss_definition);
         self.aktualisiere_auswahlzustand(Some(AuswahlZustand::Streckenabschnitt(Some((
             name.clone(),
-            Streckenabschnitt::neu_serialisiert(farbe, anschluss_definition.clone()),
+            serialisiert.clone(),
             geschwindigkeit.clone(),
         )))));
-        // Implementierung über streckenabschnitt_mut (anstelle streckenabschnitt_entfernen)
-        // vermeidet (unmöglichen) Fehlerfall mit doppeltem Namen beim hinzufügen.
-        match self.gleise.streckenabschnitt_mut(name) {
-            Ok(streckenabschnitt)
-                if streckenabschnitt.anschluss().serialisiere() == anschluss_definition =>
-            {
-                streckenabschnitt.setze_farbe(farbe);
-                let titel = format!("Streckenabschnitt {} anpassen", name.0);
-                let fehlermeldung = if let Err(fehler) = streckenabschnitt.strom(Fließend::Gesperrt)
-                {
-                    format!("{fehler:?}")
-                } else {
-                    format!("Streckenabschnitt {} angepasst.", name.0)
-                };
-                self.aktualisiere_message_box(Some(MessageBox { titel, nachricht: fehlermeldung }));
-                return;
-            },
-            _fehler => {},
+        let status = zugkontrolle_gleis::steuerung::status::StreckenabschnittStatus::neu(
+            serialisiert.clone(),
+            Fließend::Gesperrt,
+        );
+        self.streckenabschnitt_aktuell = Some((name.clone(), farbe));
+        let _ersetzt = self.gleise.streckenabschnitt_hinzufügen(
+            name.clone(),
+            status,
+            geschwindigkeit.clone(),
+        );
+
+        let (empfänger, antwort) = zugkontrolle_modell::Antwort::neu();
+        if let Err(fehler) =
+            self.modell.try_send(zugkontrolle_modell::Befehl::StreckenabschnittHinzufügen {
+                name: name.clone(),
+                serialisiert,
+                geschwindigkeit,
+                antwort,
+            })
+        {
+            self.aktualisiere_message_box(Some(MessageBox {
+                titel: format!("Streckenabschnitt {} hinzufügen", name.0),
+                nachricht: format!("Modell-Thread nicht erreichbar: {fehler:?}"),
+            }));
+            return Task::none();
         }
-        // Streckenabschnitt hat nur einen Anschluss.
-        // Nachdem dieser unterschiedlich ist, kann der aktuelle Anschluss ignoriert werden.
-        let (anschluss, fehler) = match anschluss_definition.reserviere(
-            &mut self.lager.write(),
-            Anschlüsse::default(),
-            (),
-            &(),
-            &mut (),
-        ) {
-            Wert { anschluss, anschlüsse: _ } => (Some(anschluss), None),
-            WertMitWarnungen { anschluss, fehler, anschlüsse: _ } => {
-                (Some(anschluss), Some(fehler))
-            },
-            Fehler { fehler, anschlüsse: _ } => (None, Some(fehler)),
-        };
-
-        let mut fehlermeldung = fehler.map(|fehler| {
-            (format!("Hinzufügen Streckenabschnitt {}", name.0), format!("{fehler:?}"))
-        });
-
-        if let Some(anschluss) = anschluss {
-            {
-                self.streckenabschnitt_aktuell = Some((name.clone(), farbe));
-                let streckenabschnitt = Streckenabschnitt::neu(farbe, anschluss);
-
-                if let Some(ersetzt) = self.gleise.streckenabschnitt_hinzufügen(
-                    name.clone(),
-                    streckenabschnitt,
-                    geschwindigkeit,
-                ) {
-                    let bisherige_nachricht = if let Some((_titel, mut nachricht)) = fehlermeldung {
-                        nachricht.push('\n');
-                        nachricht
-                    } else {
-                        String::new()
-                    };
-                    fehlermeldung = Some((
-                        format!("Streckenabschnitt {name:?} anpassen"),
-                        format!(
-                            "{bisherige_nachricht}Streckenabschnitt {name:?} angepasst: \
-                             {ersetzt:?}"
-                        ),
-                    ));
-                }
-            }
-        }
-
-        if let Some((titel, nachricht)) = fehlermeldung {
-            self.aktualisiere_message_box(Some(MessageBox { titel, nachricht }));
-        }
+        let titel = format!("Streckenabschnitt {} hinzufügen", name.0);
+        Task::perform(empfänger.recv(), move |antwort| match antwort {
+            Ok(Ok(status)) => Nachricht::Modell(zugkontrolle_modell::Ereignis::Status(status)),
+            Ok(Err(fehler)) => Nachricht::MessageBox(Some(MessageBox { titel, nachricht: fehler })),
+            Err(fehler) => Nachricht::MessageBox(Some(MessageBox {
+                titel,
+                nachricht: format!("Antwort des Modell-Threads fehlgeschlagen: {fehler:?}"),
+            })),
+        })
     }
 
-    /// Lösche einen [`Streckenabschnitt`].
-    pub fn streckenabschnitt_löschen(&mut self, name: &streckenabschnitt::Name) {
+    /// Entferne einen Streckenabschnitt im Modell und in der GUI-Kopie.
+    pub fn streckenabschnitt_löschen(
+        &mut self,
+        name: &streckenabschnitt::Name,
+    ) -> Task<Nachricht> {
         if self
             .streckenabschnitt_aktuell
             .as_ref()
@@ -199,14 +168,37 @@ impl Zugkontrolle {
         {
             self.streckenabschnitt_aktuell = None;
         }
-
-        match self.gleise.streckenabschnitt_entfernen(name) {
-            Ok(_) => {},
-            Err(name) => error!(
-                "Streckenabschnitt {} sollte entfernt werden, aber wurde nicht gefunden!",
-                name.0
-            ),
+        if let Err(fehler) = self.gleise.streckenabschnitt_entfernen(name) {
+            return Task::perform(async move { fehler }, |fehler| {
+                Nachricht::MessageBox(Some(MessageBox {
+                    titel: "Streckenabschnitt entfernen".to_owned(),
+                    nachricht: format!("{fehler:?}"),
+                }))
+            });
         }
+        let (empfänger, antwort) = zugkontrolle_modell::Antwort::neu();
+        if let Err(fehler) =
+            self.modell.try_send(zugkontrolle_modell::Befehl::StreckenabschnittEntfernen {
+                name: name.clone(),
+                antwort,
+            })
+        {
+            return Task::perform(async move { fehler }, |fehler| {
+                Nachricht::MessageBox(Some(MessageBox {
+                    titel: "Streckenabschnitt entfernen".to_owned(),
+                    nachricht: format!("Modell-Thread nicht erreichbar: {fehler:?}"),
+                }))
+            });
+        }
+        let titel = format!("Streckenabschnitt {} entfernen", name.0);
+        Task::perform(empfänger.recv(), move |antwort| match antwort {
+            Ok(Ok(())) => Nachricht::AsyncAktualisieren { gleise_neuzeichnen: true },
+            Ok(Err(fehler)) => Nachricht::MessageBox(Some(MessageBox { titel, nachricht: fehler })),
+            Err(fehler) => Nachricht::MessageBox(Some(MessageBox {
+                titel,
+                nachricht: format!("Antwort des Modell-Threads fehlgeschlagen: {fehler:?}"),
+            })),
+        })
     }
 
     /// Ändere den [`Streckenabschnitt`] für ein Gleis zum aktuellen Streckenabschnitt,
@@ -351,104 +343,80 @@ impl Zugkontrolle {
 }
 
 impl Zugkontrolle {
-    /// Entferne eine [`Geschwindigkeit`](crate::steuerung::geschwindigkeit::Geschwindigkeit).
-    pub fn geschwindigkeit_entfernen(&mut self, name: &geschwindigkeit::Name) {
+    /// Entferne eine Geschwindigkeit aus Modell und GUI-Kopie.
+    pub fn geschwindigkeit_entfernen(&mut self, name: &geschwindigkeit::Name) -> Task<Nachricht> {
         if let Err(fehler) = self.gleise.geschwindigkeit_entfernen(name) {
             self.aktualisiere_message_box(Some(MessageBox {
                 titel: String::from("Geschwindigkeit entfernen"),
                 nachricht: format!("{fehler:?}"),
             }));
+            return Task::none();
         }
+        let (empfänger, antwort) = zugkontrolle_modell::Antwort::neu();
+        if let Err(fehler) =
+            self.modell.try_send(zugkontrolle_modell::Befehl::GeschwindigkeitEntfernen {
+                name: name.clone(),
+                antwort,
+            })
+        {
+            self.aktualisiere_message_box(Some(MessageBox {
+                titel: String::from("Geschwindigkeit entfernen"),
+                nachricht: format!("Modell-Thread nicht erreichbar: {fehler:?}"),
+            }));
+            return Task::none();
+        }
+        let titel = format!("Geschwindigkeit {} entfernen", name.0);
+        Task::perform(empfänger.recv(), move |antwort| match antwort {
+            Ok(Ok(())) => Nachricht::AsyncAktualisieren { gleise_neuzeichnen: true },
+            Ok(Err(fehler)) => Nachricht::MessageBox(Some(MessageBox { titel, nachricht: fehler })),
+            Err(fehler) => Nachricht::MessageBox(Some(MessageBox {
+                titel,
+                nachricht: format!("Antwort des Modell-Threads fehlgeschlagen: {fehler:?}"),
+            })),
+        })
     }
 }
 
 impl Zugkontrolle {
-    /// Füge eine  [`Geschwindigkeit`](crate::steuerung::geschwindigkeit::Geschwindigkeit) hinzu.
+    /// Füge eine Geschwindigkeit hinzu oder passe sie im Modell an.
     pub fn geschwindigkeit_hinzufügen(
         &mut self,
         name: geschwindigkeit::Name,
         geschwindigkeit: GeschwindigkeitSerialisiert,
-    ) {
-        use Ergebnis::{Fehler, Wert, WertMitWarnungen};
+    ) -> Task<Nachricht> {
         self.aktualisiere_auswahlzustand(Some(AuswahlZustand::Geschwindigkeit(Some((
             name.clone(),
             geschwindigkeit.clone(),
         )))));
-        let (alt_serialisiert, anschlüsse) =
-            if let Ok(alte_geschwindigkeit) = self.gleise.geschwindigkeit_entfernen(&name) {
-                let serialisiert = alte_geschwindigkeit.serialisiere();
-                let anschlüsse = alte_geschwindigkeit.anschlüsse();
-                (Some(serialisiert), anschlüsse)
-            } else {
-                (None, Anschlüsse::default())
-            };
-        let reserviert =
-            geschwindigkeit.reserviere(&mut self.lager.write(), anschlüsse, (), &(), &mut ());
-        #[expect(
-            clippy::shadow_unrelated,
-            reason = "anschlüsse, geschwindigkeit related über `reserviere`"
-        )]
-        let (fehler, anschlüsse) = match reserviert {
-            Wert { anschluss: geschwindigkeit, anschlüsse: _ } => {
-                if let Some(serialisiert) = alt_serialisiert {
-                    self.aktualisiere_message_box(Some(MessageBox {
-                        titel: format!("Geschwindigkeit {} anpassen", name.0),
-                        nachricht: format!(
-                            "Geschwindigkeit {} angepasst: {}",
-                            name.0, serialisiert
-                        ),
-                    }));
-                }
-                if let Some(bisher) = self.gleise.geschwindigkeit_hinzufügen(name, geschwindigkeit)
-                {
-                    error!("Geschwindigkeit {bisher} beim wiederherstellen überschrieben!");
-                }
-                return;
-            },
-            WertMitWarnungen { anschluss, fehler, mut anschlüsse } => {
-                anschlüsse.anhängen(anschluss.anschlüsse());
-                (fehler, anschlüsse)
-            },
-            Fehler { fehler, anschlüsse } => (fehler, anschlüsse),
-        };
-
-        let mut fehlermeldung = format!("Fehler beim Hinzufügen: {fehler:?}");
-        if let Some(serialisiert) = alt_serialisiert {
-            let serialisiert_clone = serialisiert.clone();
-            let (ursprüngliche_geschwindigkeit, fehler_wiederherstellen) = match serialisiert
-                .reserviere(&mut self.lager.write(), anschlüsse, (), &(), &mut ())
-            {
-                Wert { anschluss, anschlüsse: _ } => (Some(anschluss), None),
-                WertMitWarnungen { anschluss, fehler: fehler_wiederherstellen, anschlüsse: _ } => {
-                    (Some(anschluss), Some(fehler_wiederherstellen))
-                },
-                Fehler { fehler: fehler_wiederherstellen, anschlüsse: _ } => {
-                    (None, Some(fehler_wiederherstellen))
-                },
-            };
-            if let Some(ursprüngliche_geschwindigkeit) = ursprüngliche_geschwindigkeit {
-                // Modal/AnzeigeZustand-Map muss nicht angepasst werden,
-                // nachdem nur wiederhergestellt wird
-                let _ = self
-                    .gleise
-                    .geschwindigkeit_hinzufügen(name.clone(), ursprüngliche_geschwindigkeit);
-            }
-            if let Some(w_fehler_liste) = fehler_wiederherstellen {
-                writeln!(fehlermeldung, "\nFehler beim Wiederherstellen:")
-                    .expect("write! auf einem String fehlgeschlagen!");
-                for w_fehler in w_fehler_liste {
-                    writeln!(fehlermeldung, "- {w_fehler}")
-                        .expect("write! auf einem String fehlgeschlagen!");
-                }
-                write!(fehlermeldung, "Geschwindigkeit {serialisiert_clone} entfernt.")
-                    .expect("write! auf einem String fehlgeschlagen!");
-            }
+        let status = zugkontrolle_gleis::steuerung::status::GeschwindigkeitStatus::neu(
+            geschwindigkeit.clone(),
+            0,
+            None,
+        );
+        let _ersetzt = self.gleise.geschwindigkeit_hinzufügen(name.clone(), status);
+        let (empfänger, antwort) = zugkontrolle_modell::Antwort::neu();
+        if let Err(fehler) =
+            self.modell.try_send(zugkontrolle_modell::Befehl::GeschwindigkeitHinzufügen {
+                name: name.clone(),
+                serialisiert: geschwindigkeit,
+                antwort,
+            })
+        {
+            self.aktualisiere_message_box(Some(MessageBox {
+                titel: format!("Geschwindigkeit {} hinzufügen", name.0),
+                nachricht: format!("Modell-Thread nicht erreichbar: {fehler:?}"),
+            }));
+            return Task::none();
         }
-
-        self.aktualisiere_message_box(Some(MessageBox {
-            titel: format!("Hinzufügen Geschwindigkeit {}", name.0),
-            nachricht: fehlermeldung,
-        }));
+        let titel = format!("Geschwindigkeit {} hinzufügen", name.0);
+        Task::perform(empfänger.recv(), move |antwort| match antwort {
+            Ok(Ok(status)) => Nachricht::Modell(zugkontrolle_modell::Ereignis::Status(status)),
+            Ok(Err(fehler)) => Nachricht::MessageBox(Some(MessageBox { titel, nachricht: fehler })),
+            Err(fehler) => Nachricht::MessageBox(Some(MessageBox {
+                titel,
+                nachricht: format!("Antwort des Modell-Threads fehlgeschlagen: {fehler:?}"),
+            })),
+        })
     }
 }
 
@@ -510,16 +478,62 @@ impl Zugkontrolle {
 }
 
 impl Zugkontrolle {
-    /// Lade einen neuen Zustand aus einer Datei.
-    pub fn laden(&mut self, pfad: String) {
+    /// Lade einen neuen GUI-Zustand und übergebe die Hardware-Beschreibungen an das Modell.
+    pub fn laden(&mut self, pfad: String) -> Task<Nachricht> {
         let lade_ergebnis = self.gleise.laden(&mut self.lager.write(), &pfad);
         self.streckenabschnitt_aktuell = None;
+        self.aktueller_pfad = pfad.clone();
         if let Err(fehler) = lade_ergebnis {
             self.aktualisiere_message_box(Some(MessageBox {
                 titel: format!("Fehler beim Laden von '{pfad}'."),
                 nachricht: format!("{fehler:?}"),
             }));
+            return Task::none();
         }
-        self.aktueller_pfad = pfad;
+
+        let daten = self.gleise.laden_daten();
+        let (empfänger, antwort) = zugkontrolle_modell::Antwort::neu();
+        if let Err(fehler) =
+            self.modell.try_send(zugkontrolle_modell::Befehl::Laden { daten, antwort })
+        {
+            self.aktualisiere_message_box(Some(MessageBox {
+                titel: format!("Fehler beim Laden von '{pfad}'."),
+                nachricht: format!("Modell-Thread nicht erreichbar: {fehler:?}"),
+            }));
+            return Task::none();
+        }
+        Task::perform(
+            async move {
+                empfänger.recv().await.map_err(|fehler| {
+                    format!("Antwort des Modell-Threads fehlgeschlagen: {fehler:?}")
+                })
+            },
+            move |ergebnis| Nachricht::LadenAbgeschlossen { pfad, ergebnis },
+        )
+    }
+
+    /// Übernehme die vom Modell gemeldeten Statuswerte nach dem Laden.
+    pub fn laden_abgeschlossen(
+        &mut self,
+        pfad: String,
+        ergebnis: Result<zugkontrolle_modell::LadenErgebnis, String>,
+    ) {
+        match ergebnis {
+            Ok(ergebnis) => {
+                for status in ergebnis.status {
+                    self.gleise.modell_ereignis(zugkontrolle_modell::Ereignis::Status(status));
+                }
+                if !ergebnis.fehler.is_empty() {
+                    self.aktualisiere_message_box(Some(MessageBox {
+                        titel: format!("Fehler beim Laden von '{pfad}'."),
+                        nachricht: ergebnis.fehler.join("\n"),
+                    }));
+                }
+            },
+            Err(fehler) => self.aktualisiere_message_box(Some(MessageBox {
+                titel: format!("Fehler beim Laden von '{pfad}'."),
+                nachricht: fehler,
+            })),
+        }
     }
 }

@@ -51,7 +51,7 @@ use zugkontrolle_gleis::{
     zugtyp::Zugtyp,
 };
 use zugkontrolle_id::{GleisId, eindeutig::KeineIdVerfügbar};
-use zugkontrolle_modell::{Ereignis, Status};
+use zugkontrolle_modell::{Ereignis, LadenDaten, Status};
 use zugkontrolle_typen::{
     Innerhalb, Transparenz, Zeichnen,
     canvas::{
@@ -321,6 +321,25 @@ impl Zustand {
         }
         aktualisiere_kontakt_status(&mut self.gleise.geraden, name, level);
         aktualisiere_kontakt_status(&mut self.gleise.kurven, name, level);
+    }
+
+    /// Erzeuge die Hardware-Beschreibungen für den Modell-Thread.
+    pub(crate) fn laden_daten(&self) -> LadenDaten {
+        LadenDaten {
+            geschwindigkeiten: self
+                .geschwindigkeiten
+                .iter()
+                .map(|(name, status)| (name.clone(), status.serialisiert.clone()))
+                .collect(),
+            streckenabschnitte: self
+                .streckenabschnitte
+                .iter()
+                .map(|(name, (status, geschwindigkeit))| {
+                    (name.clone(), status.serialisiert.clone(), geschwindigkeit.clone())
+                })
+                .collect(),
+            gleis_steuerungen: self.gleise.steuerungen_serialisiert(),
+        }
     }
 
     /// Erhalte den verwendeten [Zugtyp].
@@ -684,6 +703,54 @@ pub(crate) struct GleiseDaten {
 }
 
 impl GleiseDaten {
+    /// Serialisiere alle Gleissteuerungen unter ihren Laufzeit-Ids.
+    fn steuerungen_serialisiert(&self) -> Vec<AnyIdSteuerungSerialisiert> {
+        let mut steuerungen = Vec::new();
+        steuerungen.extend(self.geraden.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::Gerade(
+                id.clone(),
+                Gerade::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.kurven.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::Kurve(
+                id.clone(),
+                Kurve::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.weichen.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::Weiche(
+                id.clone(),
+                Weiche::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.dreiwege_weichen.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::DreiwegeWeiche(
+                id.clone(),
+                DreiwegeWeiche::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.kurven_weichen.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::KurvenWeiche(
+                id.clone(),
+                KurvenWeiche::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.s_kurven_weichen.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::SKurvenWeiche(
+                id.clone(),
+                SKurvenWeiche::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.kreuzungen.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::Kreuzung(
+                id.clone(),
+                Kreuzung::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen
+    }
+
     /// Erstelle eine leere [`GleiseDaten`]-Struktur.
     pub(crate) fn neu() -> Self {
         GleiseDaten {

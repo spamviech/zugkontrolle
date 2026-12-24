@@ -23,7 +23,7 @@ use zugkontrolle_gleis::{
     },
     zugtyp::Zugtyp,
 };
-use zugkontrolle_modell::Ereignis;
+use zugkontrolle_modell::{Ereignis, LadenDaten};
 use zugkontrolle_typen::{
     canvas::{Cache, Position},
     klick_quelle::KlickQuelle,
@@ -128,6 +128,12 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
             modus: ModusDaten::neu(modus),
             sender,
         }
+    }
+
+    /// Erzeuge die Hardware-Beschreibungen des aktuellen GUI-Zustands für den Modell-Thread.
+    #[must_use]
+    pub fn laden_daten(&self) -> LadenDaten {
+        self.zustand.laden_daten()
     }
 
     /// Verarbeite ein Ereignis aus dem Modell-Thread und erzwinge nötiges Neuzeichnen.

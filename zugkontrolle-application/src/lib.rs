@@ -249,14 +249,16 @@ impl Zugkontrolle {
                 name,
                 farbe,
                 anschluss_definition,
-            ) => self.streckenabschnitt_hinzufügen(
-                geschwindigkeit,
-                &name,
-                farbe,
-                anschluss_definition,
-            ),
+            ) => {
+                command = self.streckenabschnitt_hinzufügen(
+                    geschwindigkeit,
+                    &name,
+                    farbe,
+                    anschluss_definition,
+                );
+            },
             Nachricht::LöscheStreckenabschnitt(streckenabschnitt_name) => {
-                self.streckenabschnitt_löschen(&streckenabschnitt_name);
+                command = self.streckenabschnitt_löschen(&streckenabschnitt_name);
             },
             Nachricht::SetzeStreckenabschnitt(any_id) => {
                 self.gleis_setzte_streckenabschnitt(any_id);
@@ -288,15 +290,22 @@ impl Zugkontrolle {
             Nachricht::EntferneSpeichernFarbe(nachricht_zeit) => {
                 self.entferne_speichern_farbe(nachricht_zeit);
             },
-            Nachricht::Laden(pfad) => self.laden(pfad),
+            Nachricht::Laden(pfad) => {
+                command = self.laden(pfad);
+            },
+            Nachricht::LadenAbgeschlossen { pfad, ergebnis } => {
+                self.laden_abgeschlossen(pfad, ergebnis);
+            },
             Nachricht::AktionGeschwindigkeit(aktion) => self.async_aktion_ausführen(
                 aktion,
                 Some(Nachricht::AsyncAktualisieren { gleise_neuzeichnen: false }),
             ),
             Nachricht::HinzufügenGeschwindigkeit(name, geschwindigkeit_save) => {
-                self.geschwindigkeit_hinzufügen(name, geschwindigkeit_save);
+                command = self.geschwindigkeit_hinzufügen(name, geschwindigkeit_save);
             },
-            Nachricht::LöscheGeschwindigkeit(name) => self.geschwindigkeit_entfernen(&name),
+            Nachricht::LöscheGeschwindigkeit(name) => {
+                command = self.geschwindigkeit_entfernen(&name);
+            },
             Nachricht::AnschlüsseAnpassen(anschlüsse_anpassen) => {
                 self.anschlüsse_anpassen(anschlüsse_anpassen);
             },
