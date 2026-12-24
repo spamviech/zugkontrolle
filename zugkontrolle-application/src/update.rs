@@ -2,20 +2,14 @@
 
 use std::{
     convert::identity,
-    fmt::{Debug, Write as _},
+    fmt::Debug,
     thread,
     time::{Duration, Instant},
 };
 
 use async_io::Timer;
 use iced::Task;
-use log::error;
-use nonempty::NonEmpty;
-use zugkontrolle_anschluss::{
-    OutputSerialisiert,
-    de_serialisieren::{Anschlüsse, Ergebnis, Reserviere as _, Serialisiere as _},
-    polarität::Fließend,
-};
+use zugkontrolle_anschluss::{OutputSerialisiert, polarität::Fließend};
 use zugkontrolle_gleis::{
     id::{AnyDefinitionIdSteuerung, AnyId, AnyIdSteuerungSerialisiert},
     steuerung::{
@@ -24,9 +18,7 @@ use zugkontrolle_gleis::{
         streckenabschnitt::{self, Streckenabschnitt},
     },
 };
-use zugkontrolle_gleise::{
-    self, daten::SteuerungAktualisierenFehler, nachricht::ZustandAktualisieren,
-};
+use zugkontrolle_gleise::nachricht::ZustandAktualisieren;
 use zugkontrolle_typen::{farbe::Farbe, klick_quelle::KlickQuelle, skalar::Skalar, vektor::Vektor};
 use zugkontrolle_widget::{auswahl::AuswahlZustand, bewegen::Bewegung, style::thema::Thema};
 
@@ -286,58 +278,51 @@ impl Zugkontrolle {
         }
     }
 
-    /// Passe die Anschlüsse für ein Gleis an.
-    pub fn anschlüsse_anpassen(&mut self, anschlüsse_anpassen: AnyIdSteuerungSerialisiert) {
-        use SteuerungAktualisierenFehler::{GleisNichtGefunden, Reservieren};
-        let mut fehlermeldung = None;
-        let mut auswahlzustand_verstecken = false;
-        match self.gleise.anschlüsse_anpassen(&mut self.lager.write(), anschlüsse_anpassen) {
-            Ok(()) => {
-                auswahlzustand_verstecken = true;
-            },
-            Err(aktualisieren_fehler) => match *aktualisieren_fehler {
-                Reservieren { fehler: NonEmpty { head, tail }, wiederherstellen_fehler } => {
-                    let titel = "Anschlüsse anpassen!".to_owned();
-                    let mut nachricht = format!("{head}\n");
-                    for fehler in tail {
-                        writeln!(nachricht, "- {fehler}")
-                            .expect("write! auf einem String fehlgeschlagen!");
-                    }
-                    if let Some((w_fehler, anschlüsse)) = wiederherstellen_fehler {
-                        writeln!(nachricht, "\nFehler beim wiederherstellen der Anschlüsse:")
-                            .expect("write! auf einem String fehlgeschlagen!");
-                        for fehler in w_fehler {
-                            writeln!(nachricht, "- {fehler}")
-                                .expect("write! auf einem String fehlgeschlagen!");
-                        }
-                        write!(nachricht, "{anschlüsse}")
-                            .expect("write! auf einem String fehlgeschlagen!");
-                    }
-                    fehlermeldung = Some((titel, nachricht));
-                },
-                GleisNichtGefunden(id) => {
-                    fehlermeldung = Some((
-                        "Gleis entfernt!".to_owned(),
-                        format!("Anschlüsse anpassen für ein entferntes Gleis: {id:?}"),
-                    ));
-                },
-                SteuerungAktualisierenFehler::ReservierenWarnung(NonEmpty { head, tail }) => {
-                    auswahlzustand_verstecken = true;
-                    let titel = "Anschlüsse anpassen!".to_owned();
-                    let mut nachricht = format!("{head}\n");
-                    for fehler in tail {
-                        writeln!(nachricht, "- {fehler}")
-                            .expect("write! auf einem String fehlgeschlagen!");
-                    }
-                    fehlermeldung = Some((titel, nachricht));
-                },
-            },
+    /// Passe eine Gleissteuerung über den Modell-Thread an.
+    pub fn anschlüsse_anpassen(&mut self, gleis: AnyIdSteuerungSerialisiert) -> Task<Nachricht> {
+        let (empfänger, antwort) = zugkontrolle_modell::Antwort::neu();
+        if let Err(fehler) = self
+            .modell
+            .try_send(zugkontrolle_modell::Befehl::GleisSteuerung { gleis: gleis.clone(), antwort })
+        {
+            self.aktualisiere_message_box(Some(MessageBox {
+                titel: "Anschlüsse anpassen!".to_owned(),
+                nachricht: format!("Modell-Thread nicht erreichbar: {fehler:?}"),
+            }));
+            return Task::none();
         }
-        if let Some((titel, nachricht)) = fehlermeldung {
-            self.aktualisiere_message_box(Some(MessageBox { titel, nachricht }));
-        }
-        if auswahlzustand_verstecken {
-            self.aktualisiere_auswahlzustand(None);
+        Task::perform(empfänger.recv(), move |ergebnis| {
+            let ergebnis = ergebnis
+                .map_err(|fehler| format!("Antwort des Modell-Threads fehlgeschlagen: {fehler:?}"))
+                .and_then(|ergebnis| ergebnis);
+            Nachricht::GleisSteuerungAbgeschlossen { gleis, ergebnis }
+        })
+    }
+
+    /// Aktualisiere die GUI-Kopie nach erfolgreicher Reservierung im Modell.
+    pub fn gleis_steuerung_abgeschlossen(
+        &mut self,
+        gleis: AnyIdSteuerungSerialisiert,
+        ergebnis: Result<Option<zugkontrolle_modell::Status>, String>,
+    ) {
+        match ergebnis {
+            Ok(status) => {
+                if let Err(fehler) = self.gleise.steuerung_kopie_aktualisieren(gleis) {
+                    self.aktualisiere_message_box(Some(MessageBox {
+                        titel: "Gleis entfernt!".to_owned(),
+                        nachricht: format!("Anschlüsse für entferntes Gleis: {fehler:?}"),
+                    }));
+                    return;
+                }
+                self.aktualisiere_auswahlzustand(None);
+                if let Some(status) = status {
+                    self.gleise.modell_ereignis(zugkontrolle_modell::Ereignis::Status(status));
+                }
+            },
+            Err(fehler) => self.aktualisiere_message_box(Some(MessageBox {
+                titel: "Anschlüsse anpassen!".to_owned(),
+                nachricht: fehler,
+            })),
         }
     }
 }

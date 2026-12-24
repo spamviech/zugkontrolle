@@ -215,6 +215,13 @@ pub enum Nachricht {
     LöscheGeschwindigkeit(GeschwindigkeitName),
     /// Anpassen der Anschlüsse eines Gleises.
     AnschlüsseAnpassen(AnyIdSteuerungSerialisiert),
+    /// Antwort des Modell-Threads auf das Anpassen einer Gleissteuerung.
+    GleisSteuerungAbgeschlossen {
+        /// Die angepasste Gleissteuerung.
+        gleis: AnyIdSteuerungSerialisiert,
+        /// Initialstatus oder Reservierungsfehler.
+        ergebnis: Result<Option<zugkontrolle_modell::Status>, String>,
+    },
     /// Ein Gleis mit [`Streckenabschnitt`](crate::steuerung::Streckenabschnitt) ohne spezielle
     /// Aktion wurde im [`Fahren`](Modus::Fahren)-Modus angeklickt.
     StreckenabschnittUmschalten(AktionStreckenabschnitt),

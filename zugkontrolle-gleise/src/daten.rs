@@ -558,18 +558,16 @@ impl Zustand {
         self.gleise.setze_streckenabschnitt(gleis_id.into(), streckenabschnitt)
     }
 
-    /// Aktualisiere die Steuerung für ein [`Gleis`].
+    /// Aktualisiere die GUI-Kopie der Steuerung eines Gleises.
     ///
     /// ## Errors
     ///
-    /// Es wurde kein zur [`GleisId`](crate::gleise::id::GleisId) gehörendes Gleis gefunden.
+    /// Das Gleis wurde nicht gefunden.
     pub(crate) fn steuerung_aktualisieren(
         &mut self,
-        lager: &mut Lager,
         gleis_steuerung: AnyIdSteuerungSerialisiert,
-        sender: SomeAktualisierenSender,
-    ) -> Result<(), Box<SteuerungAktualisierenFehler>> {
-        self.gleise.steuerung_aktualisieren(lager, gleis_steuerung, sender)
+    ) -> Result<(), GleisNichtGefunden> {
+        self.gleise.steuerung_aktualisieren(gleis_steuerung)
     }
 
     /// Sind für ein Gleis Anschlüsse definiert?
@@ -1176,100 +1174,49 @@ impl GleiseDaten {
     }
 }
 
-/// Fehler beim aktualisieren der Steuerung eines Gleises.
-#[derive(Debug)]
-pub enum SteuerungAktualisierenFehler {
-    /// Das Gleis wurde nicht gefunden.
-    GleisNichtGefunden(AnyId),
-    /// Ein Fehler beim [Reservieren](crate::anschluss::Reserviere::reserviere) der
-    /// [`Anschlüsse`](anschluss::Anschluss).
-    Reservieren {
-        /// Der Fehler beim reservieren der neuen Anschlüsse.
-        fehler: NonEmpty<Fehler>,
-        /// Ein Fehler beim Wiederherstellen der ursprünglichen Anschlüsse,
-        /// sowie eine Repräsentation der ursprünglichen Anschlüsse.
-        wiederherstellen_fehler: Option<(NonEmpty<Fehler>, String)>,
-    },
-    /// Warnungen beim [Reservieren](crate::anschluss::Reserviere::reserviere) der
-    /// [`Anschlüsse`](anschluss::Anschluss).
-    ReservierenWarnung(NonEmpty<Fehler>),
-}
-
 /// Das Gleis wurde nicht gefunden.
 #[derive(Debug, Clone, Error)]
 #[error("Gleis {0:?} nicht gefunden!")]
 pub struct GleisNichtGefunden(AnyId);
 
 impl GleiseDaten {
-    /// Aktualisiere die Steuerung für ein [`Gleis`].
+    /// Aktualisiere die serielle GUI-Kopie der Steuerung eines Gleises.
     fn steuerung_aktualisieren(
         &mut self,
-        lager: &mut Lager,
         gleis_steuerung: AnyIdSteuerungSerialisiert,
-        sender: SomeAktualisierenSender,
-    ) -> Result<(), Box<SteuerungAktualisierenFehler>> {
-        /// Hilfs-Makro für [`mit_any_id`].
-        macro_rules! steuerung_aktualisieren_aux {
-            ($gleise: expr, $gleis_id: expr, $anschlüsse_serialisiert: expr) => {{
-                let (Gleis { steuerung, definition: _, position: _, streckenabschnitt: _ }, _rectangle) =
-                    $gleise.get_mut(&$gleis_id).ok_or(
-                        SteuerungAktualisierenFehler::GleisNichtGefunden(AnyId::from($gleis_id)),
-                    )?;
-
-                let Some(anschlüsse_serialisiert) = $anschlüsse_serialisiert else {
-                    let _ = steuerung.take();
-                    return Ok(());
+    ) -> Result<(), GleisNichtGefunden> {
+        macro_rules! aktualisiere {
+            ($gleise:expr, $id:expr, $serialisiert:expr, $typ:ty) => {{
+                let Some((gleis, _rectangle)) = $gleise.get_mut(&$id) else {
+                    return Err(GleisNichtGefunden(AnyId::from($id)));
                 };
-                let (steuerung_serialisiert, anschlüsse) = if let Some(steuerung) = steuerung.take() {
-                    (Some(steuerung.serialisiere()), steuerung.anschlüsse())
-                } else {
-                    (None, Anschlüsse::default())
-                };
-                let (fehler, anschlüsse) =
-                    match anschlüsse_serialisiert.reserviere(
-                        lager,
-                        anschlüsse,
-                        (),
-                        &(),
-                        &mut ()
-                    ) {
-                        Ergebnis::Wert { anschluss, anschlüsse: _ } => {
-                            let _ = steuerung.insert(anschluss);
-                            return Ok(());
-                        },
-                        Ergebnis::WertMitWarnungen { anschluss, fehler, anschlüsse: _ } => {
-                            let _ = steuerung.insert(anschluss);
-                            return Err(Box::new(SteuerungAktualisierenFehler::ReservierenWarnung(fehler)));
-                        },
-                        Ergebnis::Fehler { fehler, anschlüsse } => (fehler, anschlüsse),
-                    };
-                let mut wiederherstellen_fehler = None;
-                if let Some(steuerung_serialisiert) = steuerung_serialisiert {
-                    let serialisiert_string = format!("{steuerung_serialisiert:?}");
-                    match steuerung_serialisiert.reserviere(lager, anschlüsse, (), &(), &mut ()) {
-                        Ergebnis::Wert { anschluss, anschlüsse: _ } => {
-                            let _ = steuerung.insert(anschluss);
-                        },
-                        Ergebnis::WertMitWarnungen { anschluss, fehler, anschlüsse: _ } => {
-                            let _ = steuerung.insert(anschluss);
-                            wiederherstellen_fehler = Some((fehler, serialisiert_string));
-                        },
-                        Ergebnis::Fehler { fehler, anschlüsse: _ } => {
-                            wiederherstellen_fehler = Some((fehler, serialisiert_string))
-                        },
-                    }
-                }
-                Err(Box::new(SteuerungAktualisierenFehler::Reservieren {
-                    fehler,
-                    wiederherstellen_fehler,
-                }))
+                gleis.steuerung = <$typ>::kopie_von_serialisiert(&$serialisiert);
+                Ok(())
             }};
         }
-        mit_any_id!(
-            {mut self},
-            [AnyIdSteuerungSerialisiert => gleis_id, steuerung_serialisiert] gleis_steuerung
-            => steuerung_aktualisieren_aux!()
-        )
+        match gleis_steuerung {
+            AnyIdSteuerungSerialisiert::Gerade(id, steuerung) => {
+                aktualisiere!(self.geraden, id, steuerung, Gerade)
+            },
+            AnyIdSteuerungSerialisiert::Kurve(id, steuerung) => {
+                aktualisiere!(self.kurven, id, steuerung, Kurve)
+            },
+            AnyIdSteuerungSerialisiert::Weiche(id, steuerung) => {
+                aktualisiere!(self.weichen, id, steuerung, Weiche)
+            },
+            AnyIdSteuerungSerialisiert::DreiwegeWeiche(id, steuerung) => {
+                aktualisiere!(self.dreiwege_weichen, id, steuerung, DreiwegeWeiche)
+            },
+            AnyIdSteuerungSerialisiert::KurvenWeiche(id, steuerung) => {
+                aktualisiere!(self.kurven_weichen, id, steuerung, KurvenWeiche)
+            },
+            AnyIdSteuerungSerialisiert::SKurvenWeiche(id, steuerung) => {
+                aktualisiere!(self.s_kurven_weichen, id, steuerung, SKurvenWeiche)
+            },
+            AnyIdSteuerungSerialisiert::Kreuzung(id, steuerung) => {
+                aktualisiere!(self.kreuzungen, id, steuerung, Kreuzung)
+            },
+        }
     }
 
     /// Sind für ein Gleis Anschlüsse definiert?

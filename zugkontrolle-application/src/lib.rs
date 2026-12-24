@@ -307,7 +307,10 @@ impl Zugkontrolle {
                 command = self.geschwindigkeit_entfernen(&name);
             },
             Nachricht::AnschlüsseAnpassen(anschlüsse_anpassen) => {
-                self.anschlüsse_anpassen(anschlüsse_anpassen);
+                command = self.anschlüsse_anpassen(anschlüsse_anpassen);
+            },
+            Nachricht::GleisSteuerungAbgeschlossen { gleis, ergebnis } => {
+                self.gleis_steuerung_abgeschlossen(gleis, ergebnis);
             },
             Nachricht::StreckenabschnittUmschalten(aktion) => self.aktion_ausführen(aktion),
             Nachricht::WeicheSchalten(aktion) => self.async_aktion_ausführen(aktion, None),
