@@ -4,7 +4,6 @@ use std::{
     any::{TypeId, type_name},
     collections::hash_map::HashMap,
     fmt::{self, Debug, Display, Formatter},
-    sync::mpsc::Sender,
 };
 
 use iced::{

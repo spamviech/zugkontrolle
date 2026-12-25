@@ -24,7 +24,7 @@ fn starte_ausführung<Nachricht, Z>(
 {
     let task = executor.spawn(async move {
         let ergebnis = ausführung.await;
-        let _ = gui_sender.send(Ereignis::AusführungBeendet { id, ergebnis }.into());
+        let _ = gui_sender.try_send(Ereignis::AusführungBeendet { id, ergebnis }.into());
         let _ = fertig_sender.send(id).await;
     });
     let _ = tasks.borrow_mut().insert(id, task);
@@ -662,7 +662,7 @@ pub(super) async fn modell_schleife<Nachricht: Send + 'static>(
             Befehl::Abbrechen(id) => {
                 if let Some(task) = tasks.borrow_mut().remove(&id) {
                     drop(task);
-                    let _ = gui_sender.send(
+                    let _ = gui_sender.try_send(
                         Ereignis::AusführungBeendet {
                             id,
                             ergebnis: Err(AusführungsFehler::Abgebrochen),

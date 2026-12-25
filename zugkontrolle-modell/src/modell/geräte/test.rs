@@ -4,10 +4,7 @@ use super::super::test::{einstellungen, lager, output, sperre_pins};
 use super::*;
 use nonempty::NonEmpty;
 use parking_lot::RwLock;
-use std::{
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use zugkontrolle_gleis::{
     steuerung::geschwindigkeit::{Leiter, Mittelleiter},
     weiche::gerade::{Richtung as WeichenRichtung, RichtungAnschlüsse},
@@ -37,7 +34,7 @@ fn umdrehen_mittelleiter_reihenfolge_und_status() {
         ..einstellungen()
     };
     let executor = LocalExecutor::new();
-    let (gui_sender, gui_empfänger) = mpsc::channel();
+    let (gui_sender, gui_empfänger) = channel::unbounded();
     let sender = starte_geschwindigkeit_task(
         &executor,
         zugkontrolle_gleis::steuerung::geschwindigkeit::Name("Geschwindigkeit".to_owned()),
@@ -72,8 +69,7 @@ fn umdrehen_mittelleiter_reihenfolge_und_status() {
     }));
 
     assert!(dauer >= Duration::from_millis(20), "Wartefolge zu kurz: {dauer:?}");
-    let werte = gui_empfänger
-        .try_iter()
+    let werte = std::iter::from_fn(|| gui_empfänger.try_recv().ok())
         .filter_map(|ereignis| match ereignis {
             Ereignis::Status(Status::Geschwindigkeit { wert, .. }) => Some(wert),
             _ => None,
@@ -101,7 +97,7 @@ fn gerät_fifo_queue() {
         umdrehen: output(&mut lager, 21),
     }));
     let executor = LocalExecutor::new();
-    let (gui_sender, gui_empfänger) = mpsc::channel();
+    let (gui_sender, gui_empfänger) = channel::unbounded();
     let sender = starte_geschwindigkeit_task(
         &executor,
         GeschwindigkeitName("FIFO".to_owned()),
@@ -149,8 +145,7 @@ fn gerät_fifo_queue() {
     }));
 
     assert_eq!(gerät.aktuelle_geschwindigkeit(), 3);
-    let werte = gui_empfänger
-        .try_iter()
+    let werte = std::iter::from_fn(|| gui_empfänger.try_recv().ok())
         .filter_map(|ereignis| match ereignis {
             Ereignis::Status(Status::Geschwindigkeit { wert, .. }) => Some(wert),
             _ => None,
@@ -169,7 +164,7 @@ fn entnehmen_wartet_auf_laufende_aktion() {
         umdrehen: output(&mut lager, 15),
     }));
     let executor = LocalExecutor::new();
-    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
     let sender = starte_geschwindigkeit_task(
         &executor,
         GeschwindigkeitName("Entnehmen".to_owned()),
@@ -218,7 +213,7 @@ fn verschiedene_geraete_laufen_verschachtelt() {
         output(&mut lager, 25),
     );
     let executor = LocalExecutor::new();
-    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
     let speed_sender = starte_geschwindigkeit_task(
         &executor,
         GeschwindigkeitName("Zug".to_owned()),
@@ -283,7 +278,7 @@ fn abgebrochene_befehle_werden_übersprungen() {
         umdrehen: output(&mut lager, 27),
     }));
     let executor = LocalExecutor::new();
-    let (gui_sender, gui_empfänger) = mpsc::channel::<Ereignis>();
+    let (gui_sender, gui_empfänger) = channel::unbounded::<Ereignis>();
     let sender = starte_geschwindigkeit_task(
         &executor,
         GeschwindigkeitName("Abgebrochen".to_owned()),
@@ -345,7 +340,7 @@ fn weiche_schalten_start_sleep_ende() {
         RichtungAnschlüsse { gerade: output(&mut lager, 19), kurve: output(&mut lager, 20) },
     );
     let executor = LocalExecutor::new();
-    let (gui_sender, gui_empfänger) = mpsc::channel();
+    let (gui_sender, gui_empfänger) = channel::unbounded();
     let sender = starte_weiche_task(
         &executor,
         zugkontrolle_gleis::steuerung::weiche::Name("Weiche".to_owned()),
@@ -395,7 +390,7 @@ fn fahrtrichtung_zweileiter() {
         },
     ));
     let executor = LocalExecutor::new();
-    let (gui_sender, gui_empfänger) = mpsc::channel();
+    let (gui_sender, gui_empfänger) = channel::unbounded();
     let sender = starte_geschwindigkeit_task(
         &executor,
         GeschwindigkeitName("Zweileiter".to_owned()),
@@ -421,7 +416,7 @@ fn fahrtrichtung_zweileiter() {
     }));
 
     assert_eq!(gerät.aktuelle_fahrtrichtung(), Some(Fahrtrichtung::Rückwärts));
-    assert!(gui_empfänger.try_iter().any(|ereignis| matches!(
+    assert!(std::iter::from_fn(|| gui_empfänger.try_recv().ok()).any(|ereignis| matches!(
         ereignis,
         Ereignis::Status(Status::Geschwindigkeit {
             fahrtrichtung: Some(Fahrtrichtung::Rückwärts),
@@ -439,7 +434,7 @@ fn strom_status() {
         output(&mut lager, 8),
     );
     let executor = LocalExecutor::new();
-    let (gui_sender, gui_empfänger) = mpsc::channel();
+    let (gui_sender, gui_empfänger) = channel::unbounded();
     let sender = starte_streckenabschnitt_task(
         &executor,
         StreckenabschnittName("Strecke".to_owned()),
@@ -474,7 +469,7 @@ fn abbrechen_während_weiche_schalten_gibt_pin_frei() {
         RichtungAnschlüsse { gerade: output(&mut lager, 21), kurve: output(&mut lager, 22) },
     );
     let executor = LocalExecutor::new();
-    let (gui_sender, gui_empfänger) = mpsc::channel();
+    let (gui_sender, gui_empfänger) = channel::unbounded();
     let sender = starte_weiche_task(
         &executor,
         zugkontrolle_gleis::steuerung::weiche::Name("Weiche".to_owned()),

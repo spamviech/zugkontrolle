@@ -37,6 +37,7 @@ log.workspace = true
 nonempty.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
+smol.workspace = true
 take_mut.workspace = true
 
 [build-dependencies]

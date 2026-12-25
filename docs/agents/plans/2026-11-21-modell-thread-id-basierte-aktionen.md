@@ -284,7 +284,7 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
 - [ ] Remove the TODO comment at `WeicheStatus.richtung` and replace remaining string-based
   direction comparisons in the status path.
 - [ ] Check for other uses of this pattern.
-- [ ] Remove the extra thread from Empfänger:
+- [x] Remove the extra thread from Empfänger:
     Implement Stream by storing the smol::channel::Receiver and polling recv() directly. Its receiver provides a proper Future, so it integrates with iced's
  executor and requires no extra thread.
     The remaining concern is that many code paths currently expose Sender<Nachricht> as std channels; these would need to use smol::channel::Sender consistently.

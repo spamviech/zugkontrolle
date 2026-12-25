@@ -24,6 +24,18 @@ erstelle_sender_trait_existential! {
     Aktualisieren,
 }
 
+impl<T: Send, F: Fn(Aktualisieren) -> T + Clone + Send> AktualisierenSender
+    for (smol::channel::Sender<T>, F)
+{
+    fn send(&self, msg: Aktualisieren) -> Result<(), std::sync::mpsc::SendError<Aktualisieren>> {
+        self.0.try_send(self.1(msg)).map_err(|_| std::sync::mpsc::SendError(msg))
+    }
+
+    fn debug_fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_tuple("").field(&self.0).field(&"<closure>").finish()
+    }
+}
+
 /// Steuerung eines Gleises.
 /// Bei [`AsMut`]-Zugriff wird eine [`Aktualisieren`]-Nachricht geschickt.
 #[derive(Debug, Clone)]

@@ -1,6 +1,8 @@
 //! speichern und laden Methode für [`Gleise`].
 
-use std::{collections::HashMap, fs, io, path::Path, sync::mpsc::Sender};
+use std::{collections::HashMap, fs, io, path::Path};
+
+use smol::channel::Sender;
 
 use bincode_next::{
     self,
@@ -953,14 +955,12 @@ where
 mod test {
     use std::{
         collections::HashMap,
-        sync::{
-            Mutex, MutexGuard, PoisonError,
-            mpsc::{Sender, channel},
-        },
+        sync::{Mutex, MutexGuard, PoisonError},
         time::Duration,
     };
 
     use nonempty::NonEmpty;
+    use smol::channel::{self, Sender};
     use zugkontrolle_anschluss::{
         InputSerialisiert, Lager, OutputSerialisiert,
         de_serialisieren::Anschlüsse,
@@ -1143,7 +1143,7 @@ mod test {
     #[test]
     fn status_ereignis_aktualisiert_kopie() {
         let _sperre = sperre_pins();
-        let (sender, _empfänger) = channel();
+        let (sender, _empfänger) = channel::unbounded();
         let (mut zustand, fehler) = lade(test_zustand(GERADE_ID), &sender);
         assert!(fehler.is_empty(), "{fehler:?}");
 
@@ -1188,7 +1188,7 @@ mod test {
     #[test]
     fn laden_daten_enthalten_hardware_kopien() {
         let _sperre = sperre_pins();
-        let (sender, _empfänger) = channel();
+        let (sender, _empfänger) = channel::unbounded();
         let (zustand, fehler) = lade(test_zustand(GERADE_ID), &sender);
         assert!(fehler.is_empty(), "{fehler:?}");
 
@@ -1207,7 +1207,7 @@ mod test {
     #[test]
     fn plan_roundtrip_ids() {
         let _sperre = sperre_pins();
-        let (sender, _empfänger) = channel();
+        let (sender, _empfänger) = channel::unbounded();
         let (zustand, fehler) = lade(test_zustand(GERADE_ID), &sender);
         assert!(fehler.is_empty(), "{fehler:?}");
 
@@ -1236,7 +1236,7 @@ mod test {
     #[test]
     fn plan_unbekannte_id_ladefehler() {
         let _sperre = sperre_pins();
-        let (sender, _empfänger) = channel();
+        let (sender, _empfänger) = channel::unbounded();
         let (zustand, fehler) = lade(test_zustand(GERADE_ID + 1), &sender);
         assert!(
             matches!(

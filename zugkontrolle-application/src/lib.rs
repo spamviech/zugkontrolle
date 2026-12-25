@@ -1,19 +1,12 @@
 //! [`Application`](iced::Application) für die Gleis-Anzeige.
 
-use std::{
-    convert::identity,
-    fmt::Debug,
-    sync::{
-        Arc,
-        mpsc::{Sender, channel},
-    },
-    time::Instant,
-};
+use std::{convert::identity, fmt::Debug, sync::Arc, time::Instant};
 
 use flexi_logger::FlexiLoggerError;
 use iced::{Element, Renderer, Settings, Size, Subscription, Task, window};
 use iced_futures::subscription;
 use parking_lot::RwLock;
+use smol::channel::{self, Sender};
 use zugkontrolle_anschluss::{InitFehler, Lager};
 use zugkontrolle_argumente::{Argumente, I2cSettings};
 use zugkontrolle_gleis::steuerung::streckenabschnitt::Name as StreckenabschnittName;
@@ -172,7 +165,7 @@ impl Zugkontrolle {
             };
         }
 
-        let (sender, receiver) = channel();
+        let (sender, receiver) = channel::unbounded();
 
         let gleise = Gleise::neu(
             zugtyp,

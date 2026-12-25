@@ -3,7 +3,7 @@
 use super::super::test::*;
 use super::*;
 use crate::{LadenDaten, LadenErgebnis};
-use std::{sync::mpsc, time::Duration};
+use std::time::Duration;
 use zugkontrolle_anschluss::trigger::Trigger;
 use zugkontrolle_gleis::steuerung::{
     geschwindigkeit::{LeiterSerialisiert, MittelleiterSerialisiert},
@@ -16,7 +16,7 @@ use zugkontrolle_id::GleisId;
 fn geschwindigkeit_und_streckenabschnitt_hinzufügen_und_entfernen() {
     let _sperre = sperre_pins();
     let lager = Arc::new(RwLock::new(lager()));
-    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
     let modell = Modell::starten(Arc::clone(&lager), gui_sender);
 
     let geschwindigkeit_name = GeschwindigkeitName("Modell-Geschwindigkeit".to_owned());
@@ -77,7 +77,7 @@ fn geschwindigkeit_und_streckenabschnitt_hinzufügen_und_entfernen() {
 fn laden_ersetzt_hardware_und_gibt_alte_anschlüsse_frei() {
     let _sperre = sperre_pins();
     let lager = Arc::new(RwLock::new(lager()));
-    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
     let modell = Modell::starten(Arc::clone(&lager), gui_sender);
     let daten = LadenDaten {
         streckenabschnitte: vec![(
@@ -116,7 +116,7 @@ fn laden_ersetzt_hardware_und_gibt_alte_anschlüsse_frei() {
 fn gleis_weichen_steuerung_hinzufügen_und_entfernen() {
     let _sperre = sperre_pins();
     let lager = Arc::new(RwLock::new(lager()));
-    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
     let modell = Modell::starten(Arc::clone(&lager), gui_sender);
     let id =
         GleisId::<zugkontrolle_gleis::weiche::gerade::Weiche>::neu().expect("GleisId verfügbar");
@@ -170,7 +170,7 @@ fn weichensteuerung_wird_bei_reservierungsfehler_wiederhergestellt() {
     let belegt = lager.write().reserviere_pin(11).expect("Pin für Fehlversuch reserviert");
     let id =
         GleisId::<zugkontrolle_gleis::weiche::gerade::Weiche>::neu().expect("GleisId verfügbar");
-    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
     let modell = Modell::starten(Arc::clone(&lager), gui_sender);
     let serialisiert = |name: &str, gerade, kurve| {
         WeicheSerialisiert::neu(
@@ -243,7 +243,7 @@ fn warten_auf_kontakt_trigger() {
     )
     .expect("Kontakt erstellt");
     let executor = LocalExecutor::new();
-    let (gui_sender, gui_empfänger) = mpsc::channel();
+    let (gui_sender, gui_empfänger) = channel::unbounded();
     executor.spawn(kontakt_task(gerät, empfänger, level_empfänger, gui_sender)).detach();
 
     smol::block_on(executor.run(async move {
@@ -259,8 +259,7 @@ fn warten_auf_kontakt_trigger() {
         let _ = empfänger.recv().await.expect("Kontakt entnommen");
     }));
 
-    let levels = gui_empfänger
-        .try_iter()
+    let levels = std::iter::from_fn(|| gui_empfänger.try_recv().ok())
         .filter_map(|ereignis| match ereignis {
             Ereignis::Status(Status::Kontakt { level, .. }) => Some(level),
             _ => None,
@@ -284,7 +283,7 @@ fn gleis_kontakt_steuerung_hinzufügen_und_entfernen() {
     let _ = anschluss.anschlüsse();
 
     let lager = Arc::new(RwLock::new(lager));
-    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
     let modell = Modell::starten(Arc::clone(&lager), gui_sender);
     let id = GleisId::<zugkontrolle_gleis::gerade::Gerade>::neu().expect("GleisId verfügbar");
     let (empfänger, antwort) = Antwort::neu();

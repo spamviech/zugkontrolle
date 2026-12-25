@@ -2,13 +2,10 @@
 
 use std::{
     any::TypeId,
-    collections::VecDeque,
     fmt::{Debug, Formatter},
     hash::Hash,
     pin::Pin,
-    sync::Arc,
-    sync::mpsc::Receiver,
-    task::{Context, Poll, Waker},
+    task::{Context, Poll},
 };
 
 use iced_futures::futures::stream::Stream;
@@ -16,7 +13,7 @@ use iced_futures::{
     BoxStream,
     subscription::{EventStream, Hasher, Recipe},
 };
-use parking_lot::Mutex;
+use smol::channel::Receiver;
 
 /// Warte auf eine Nachricht, kann als Ergebnis von
 /// [`subscription`](iced::Application::subscription)
@@ -24,18 +21,15 @@ use parking_lot::Mutex;
 pub struct Empfänger<Nachricht, Id = ()> {
     /// Eine Id für den Empfänger, um unterschiedliche [`Hash`]-Werte zu erhalten.
     id: Id,
-    /// Bereits empfangene Nachrichten, die auf die Stream-Abfrage warten.
-    nachrichten: Arc<Mutex<VecDeque<Nachricht>>>,
-    /// Iced-Task, der nach einer neuen Nachricht aufgeweckt werden muss.
-    waker: Arc<Mutex<Option<Waker>>>,
+    /// Kanal mit eigener Registrierung für ausstehende Stream-Abfragen.
+    receiver: Pin<Box<Receiver<Nachricht>>>,
 }
 
 impl<Nachricht, Id: Clone> Clone for Empfänger<Nachricht, Id> {
     fn clone(&self) -> Self {
         Empfänger {
             id: self.id.clone(),
-            nachrichten: Arc::clone(&self.nachrichten),
-            waker: Arc::clone(&self.waker),
+            receiver: Box::pin(self.receiver.as_ref().get_ref().clone()),
         }
     }
 }
@@ -46,33 +40,16 @@ impl<Nachricht, Id: Debug> Debug for Empfänger<Nachricht, Id> {
     }
 }
 
-impl<Nachricht: Send + 'static, Id> Empfänger<Nachricht, Id> {
+impl<Nachricht, Id> Empfänger<Nachricht, Id> {
     /// Erstelle einen neuen [`Empfänger`].
     pub fn neu(receiver: Receiver<Nachricht>, id: Id) -> Self {
-        let nachrichten = Arc::new(Mutex::new(VecDeque::new()));
-        let waker = Arc::new(Mutex::new(None::<Waker>));
-
-        let poller_nachrichten = Arc::clone(&nachrichten);
-        let poller_waker = Arc::clone(&waker);
-        std::thread::Builder::new()
-            .name("nachrichten-empfänger".to_owned())
-            .spawn(move || {
-                while let Ok(nachricht) = receiver.recv() {
-                    poller_nachrichten.lock().push_back(nachricht);
-                    if let Some(waker) = poller_waker.lock().as_ref() {
-                        waker.wake_by_ref();
-                    }
-                }
-            })
-            .expect("Nachrichten-Empfänger konnte nicht gestartet werden");
-
-        Empfänger { id, nachrichten, waker }
+        Empfänger { id, receiver: Box::pin(receiver) }
     }
 }
 
 impl<Nachricht, Id> Recipe for Empfänger<Nachricht, Id>
 where
-    Nachricht: Unpin + Send + 'static,
+    Nachricht: Send + 'static,
     Id: Hash + Unpin + Send + 'static,
 {
     type Output = Nachricht;
@@ -88,17 +65,95 @@ where
     }
 }
 
-impl<Nachricht: Unpin, Id: Unpin> Stream for Empfänger<Nachricht, Id> {
+impl<Nachricht, Id: Unpin> Stream for Empfänger<Nachricht, Id> {
     type Item = Nachricht;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let unpinned = Pin::into_inner(self);
-        *unpinned.waker.lock() = Some(cx.waker().clone());
+        // Der Receiver bewahrt seinen Listener über Pending hinweg auf. Ein bei jedem
+        // poll_next neu erzeugtes recv()-Future würde ihn beim Drop wieder entfernen.
+        self.get_mut().receiver.as_mut().poll_next(cx)
+    }
+}
 
-        if let Some(nachricht) = unpinned.nachrichten.lock().pop_front() {
-            Poll::Ready(Some(nachricht))
-        } else {
-            Poll::Pending
+#[cfg(test)]
+mod test {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::task::{Wake, Waker};
+
+    #[derive(Default)]
+    struct Aufwecken(AtomicUsize);
+
+    impl Wake for Aufwecken {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
         }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn stream_weckt_auf_und_beendet_nach_letzter_nachricht() {
+        let (sender, receiver) = smol::channel::unbounded();
+        let mut empfänger = Empfänger::neu(receiver, ());
+        let aufwecken = Arc::new(Aufwecken::default());
+        let waker = Waker::from(Arc::clone(&aufwecken));
+        let mut cx = Context::from_waker(&waker);
+
+        assert!(Pin::new(&mut empfänger).poll_next(&mut cx).is_pending());
+        sender.try_send(1).expect("Nachricht senden");
+        sender.try_send(2).expect("Nachricht senden");
+        assert!(aufwecken.0.load(Ordering::SeqCst) > 0);
+        drop(sender);
+        assert_eq!(Pin::new(&mut empfänger).poll_next(&mut cx), Poll::Ready(Some(1)));
+        assert_eq!(Pin::new(&mut empfänger).poll_next(&mut cx), Poll::Ready(Some(2)));
+        assert_eq!(Pin::new(&mut empfänger).poll_next(&mut cx), Poll::Ready(None));
+    }
+
+    #[test]
+    fn aktueller_waker_wird_verwendet() {
+        let (sender, receiver) = smol::channel::unbounded();
+        let mut empfänger = Empfänger::neu(receiver, ());
+        let erster = Arc::new(Aufwecken::default());
+        let zweiter = Arc::new(Aufwecken::default());
+        let erster_waker = Waker::from(Arc::clone(&erster));
+        let zweiter_waker = Waker::from(Arc::clone(&zweiter));
+        assert!(
+            Pin::new(&mut empfänger)
+                .poll_next(&mut Context::from_waker(&erster_waker))
+                .is_pending()
+        );
+        assert!(
+            Pin::new(&mut empfänger)
+                .poll_next(&mut Context::from_waker(&zweiter_waker))
+                .is_pending()
+        );
+        sender.try_send(1).expect("Nachricht senden");
+        assert!(zweiter.0.load(Ordering::SeqCst) > 0);
+        assert_eq!(
+            Pin::new(&mut empfänger).poll_next(&mut Context::from_waker(&zweiter_waker)),
+            Poll::Ready(Some(1))
+        );
+    }
+
+    #[test]
+    fn klone_teilen_den_kanal_und_werden_bei_schliessung_aufgeweckt() {
+        let (sender, receiver) = smol::channel::unbounded();
+        let mut erster = Empfänger::neu(receiver, ());
+        let mut zweiter = erster.clone();
+        let aufwecken = Arc::new(Aufwecken::default());
+        let waker = Waker::from(Arc::clone(&aufwecken));
+        let mut cx = Context::from_waker(&waker);
+        sender.try_send(42).expect("Nachricht senden");
+        assert_eq!(Pin::new(&mut erster).poll_next(&mut cx), Poll::Ready(Some(42)));
+        assert!(Pin::new(&mut zweiter).poll_next(&mut cx).is_pending());
+        drop(sender);
+        assert!(aufwecken.0.load(Ordering::SeqCst) > 0);
+        assert_eq!(Pin::new(&mut zweiter).poll_next(&mut cx), Poll::Ready(None));
     }
 }

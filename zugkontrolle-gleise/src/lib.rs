@@ -1,6 +1,8 @@
 //! Verwalten und Anzeige der Gleis-Definitionen auf einem [`Canvas`](iced::widget::canvas::Canvas).
 
-use std::{collections::HashMap, fmt::Debug, io, mem, sync::mpsc::Sender, time::Instant};
+use std::{collections::HashMap, fmt::Debug, io, mem, time::Instant};
+
+use smol::channel::Sender;
 
 use bincode_next::error::EncodeError;
 use iced::{
@@ -111,6 +113,7 @@ pub struct Gleise<AktualisierenNachricht> {
 impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     /// Erstelle ein neues, leeres [`Gleise`]-struct.
     #[must_use]
+    /// Der Nachrichtenkanal sollte unbegrenzt sein, da Aktualisierungen nicht blockierend gesendet werden.
     pub fn neu(
         zugtyp: Zugtyp,
         modus: Modus,

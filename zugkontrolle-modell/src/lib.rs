@@ -11,10 +11,11 @@ use std::{
     future::Future,
     pin::Pin,
     rc::Rc,
-    sync::{Arc, mpsc::Sender},
+    sync::Arc,
 };
 
 use parking_lot::RwLock;
+use smol::channel::Sender;
 use smol::{LocalExecutor, Timer, channel};
 use zugkontrolle_anschluss::level::Level;
 use zugkontrolle_anschluss::{
@@ -315,6 +316,9 @@ pub struct Modell;
 
 impl Modell {
     /// Starte den Modell-Thread und gib das Handle zurück.
+    ///
+    /// `gui_sender` sollte zu einem unbegrenzten Kanal gehören: Nachrichten werden
+    /// nicht blockierend gesendet und bei einem vollen Kanal verworfen.
     pub fn starten<Nachricht: Send + 'static>(
         lager: Arc<RwLock<Lager>>,
         gui_sender: Sender<Nachricht>,

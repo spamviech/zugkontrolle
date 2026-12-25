@@ -4,7 +4,7 @@ use super::*;
 
 /// Sende ein Gerätestatus-Ereignis an die GUI.
 fn status_senden<Nachricht: From<Ereignis>>(sender: &Sender<Nachricht>, status: Status) {
-    if let Err(fehler) = sender.send(Ereignis::Status(status).into()) {
+    if let Err(fehler) = sender.try_send(Ereignis::Status(status).into()) {
         log::debug!("Kein GUI-Empfänger für Modellstatus: {fehler}");
     }
 }

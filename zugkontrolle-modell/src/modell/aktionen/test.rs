@@ -2,7 +2,7 @@
 
 use super::super::test::*;
 use super::*;
-use std::{sync::mpsc, time::Duration};
+use std::time::Duration;
 use zugkontrolle_gleis::{
     steuerung::streckenabschnitt, weiche::gerade::Richtung as WeichenRichtung,
 };
@@ -11,7 +11,7 @@ use zugkontrolle_id::GleisId;
 #[test]
 fn plan_ausführung_meldet_ende() {
     let _sperre = sperre_pins();
-    let (gui_sender, gui_empfänger) = mpsc::channel();
+    let (gui_sender, gui_empfänger) = channel::unbounded();
     let modell = Modell::starten(Arc::new(RwLock::new(lager())), gui_sender);
     let id = AusführungsId(100);
     let plan = PlanEnum {
@@ -22,7 +22,12 @@ fn plan_ausführung_meldet_ende() {
         .try_send(Befehl::PlanAusführen { id, plan, einstellungen: einstellungen() })
         .expect("Plan-Befehl gesendet");
     assert!(matches!(
-        gui_empfänger.recv_timeout(Duration::from_secs(1)),
+        smol::block_on(async {
+            smol::future::or(async { Some(gui_empfänger.recv().await) }, async {
+                smol::Timer::after(Duration::from_secs(1)).await;
+                None
+            }).await.expect("Zeitüberschreitung")
+        }),
         Ok(Ereignis::AusführungBeendet { id: beendet, ergebnis: Ok(()) }) if beendet == id
     ));
 }
@@ -30,7 +35,7 @@ fn plan_ausführung_meldet_ende() {
 #[test]
 fn plan_abbrechen_meldet_abbruch() {
     let _sperre = sperre_pins();
-    let (gui_sender, gui_empfänger) = mpsc::channel();
+    let (gui_sender, gui_empfänger) = channel::unbounded();
     let modell = Modell::starten(Arc::new(RwLock::new(lager())), gui_sender);
     let id = AusführungsId(101);
     let plan = PlanEnum {
@@ -44,7 +49,12 @@ fn plan_abbrechen_meldet_abbruch() {
         .expect("Plan-Befehl gesendet");
     modell.try_send(Befehl::Abbrechen(id)).expect("Abbrechen-Befehl gesendet");
     assert!(matches!(
-        gui_empfänger.recv_timeout(Duration::from_secs(1)),
+        smol::block_on(async {
+            smol::future::or(async { Some(gui_empfänger.recv().await) }, async {
+                smol::Timer::after(Duration::from_secs(1)).await;
+                None
+            }).await.expect("Zeitüberschreitung")
+        }),
         Ok(Ereignis::AusführungBeendet {
             id: beendet,
             ergebnis: Err(AusführungsFehler::Abgebrochen),
@@ -73,7 +83,7 @@ fn gleis_entfernt_fehler() {
 #[test]
 fn beenden_gibt_hardware_frei() {
     let _sperre = sperre_pins();
-    let (gui_sender, _gui_empfänger) = mpsc::channel::<Ereignis>();
+    let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
     drop(Modell::starten(Arc::new(RwLock::new(lager())), gui_sender));
 }
 
