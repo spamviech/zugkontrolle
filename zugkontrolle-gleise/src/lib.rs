@@ -142,7 +142,7 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn modell_ereignis(&mut self, ereignis: Ereignis) {
         match &ereignis {
             Ereignis::Status(_) => self.zustand.modell_status(&ereignis),
-            Ereignis::AusführungBeendet { .. } => {},
+            Ereignis::AusführungBeendet { id: _, ergebnis: _ } => {},
         }
         self.erzwinge_neuzeichnen();
     }

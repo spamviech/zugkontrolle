@@ -48,8 +48,8 @@ impl GeschwindigkeitStatus {
                 geschwindigkeit,
                 fahrtrichtung: _,
             }) => Some(geschwindigkeit.len()),
-            LeiterSerialisiert::Mittelleiter(MittelleiterSerialisiert::Pwm { .. })
-            | LeiterSerialisiert::Zweileiter(ZweileiterSerialisiert::Pwm { .. }) => None,
+            LeiterSerialisiert::Mittelleiter(MittelleiterSerialisiert::Pwm { pin: _, polarität: _ })
+            | LeiterSerialisiert::Zweileiter(ZweileiterSerialisiert::Pwm { geschwindigkeit: _, polarität: _, fahrtrichtung: _ }) => None,
         }
     }
 }

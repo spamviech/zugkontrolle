@@ -233,7 +233,8 @@ impl MitSteuerung for gerade::Gerade {
     }
 
     fn serialisiere_kopie(steuerung: &Self::Steuerung) -> Self::Serialisiert {
-        steuerung.as_ref().and_then(|kontakt| kontakt.kontakt.clone())
+        let kontakt = steuerung.as_ref()?;
+        kontakt.kontakt.clone()
     }
 
     fn steuerung_mut(
@@ -258,7 +259,8 @@ impl MitSteuerung for kurve::Kurve {
     }
 
     fn serialisiere_kopie(steuerung: &Self::Steuerung) -> Self::Serialisiert {
-        steuerung.as_ref().and_then(|kontakt| kontakt.kontakt.clone())
+        let kontakt = steuerung.as_ref()?;
+        kontakt.kontakt.clone()
     }
 
     fn steuerung_mut(

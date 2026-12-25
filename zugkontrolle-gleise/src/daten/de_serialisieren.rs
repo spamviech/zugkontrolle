@@ -229,13 +229,16 @@ where
                     },
                 },
             };
-            let (gleis, anschlüsse) = match gleis_serialisiert.reserviere(
-                lager,
-                anschlüsse,
-                arg.clone(),
-                bekannte_definition_ids,
-                &mut (),
-            ) {
+            let (gleis, anschlüsse) = match {
+                *arg;
+                gleis_serialisiert.reserviere(
+                    lager,
+                    anschlüsse,
+                    (),
+                    bekannte_definition_ids,
+                    &mut (),
+                )
+            } {
                 Wert { anschluss, anschlüsse } => (anschluss, anschlüsse),
                 WertMitWarnungen { anschluss, fehler, anschlüsse } => {
                     laden_fehler.extend(fehler.into_iter().map(LadenFehler::from));
@@ -567,7 +570,7 @@ impl ZugtypSerialisiert {
 impl Zustand {
     /// Erzeuge eine Serialisierbare Repräsentation.
     pub(crate) fn serialisiere(&self) -> ZustandSerialisiert {
-        let Zustand { zugtyp, geschwindigkeiten, streckenabschnitte, gleise, pläne, .. } = self;
+        let Zustand { zugtyp, geschwindigkeiten, streckenabschnitte, gleise, pläne, weichen_status: _, kontakt_status: _ } = self;
         /// Serialisiere das erste Argument, klone alle folgenden.
         macro_rules! serialisiere_head_clone_tail {
             ($head: ident $(, $tail: ident)* $(,)?) => {
