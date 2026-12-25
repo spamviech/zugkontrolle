@@ -36,6 +36,7 @@ use zugkontrolle_gleis::{
             Einstellungen, GeradeWeiche, GeradeWeicheId, KontaktId, KurvenWeiche, LaufzeitIds,
             PlanEnum, PlanIds, PlanMitIds,
         },
+        status::WeichenStatusRichtung,
         streckenabschnitt::{
             Name as StreckenabschnittName, Streckenabschnitt, StreckenabschnittSerialisiert,
         },
@@ -124,7 +125,7 @@ pub enum Status {
     /// Aktueller Stromzustand eines Streckenabschnitts.
     Streckenabschnitt { name: StreckenabschnittName, fließend: bool },
     /// Aktuelle Richtung einer Weiche.
-    Weiche { name: WeicheName, richtung: String },
+    Weiche { name: WeicheName, richtung: Option<WeichenStatusRichtung> },
     /// Aktuelles Level eines Kontakts.
     Kontakt { name: String, level: Level },
 }

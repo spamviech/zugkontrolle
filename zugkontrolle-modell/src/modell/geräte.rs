@@ -172,7 +172,7 @@ async fn weiche_task<Nachricht, T, R, A>(
 ) where
     Nachricht: From<Ereignis>,
     T: WeichenSteuerung<R> + Clone + Debug,
-    R: Clone + Debug,
+    R: Clone + Debug + Into<WeichenStatusRichtung>,
     A: zugkontrolle_typen::nachschlagen::Nachschlagen<R, zugkontrolle_anschluss::OutputAnschluss>,
 {
     while let Ok(befehl) = empfänger.recv().await {
@@ -190,7 +190,7 @@ async fn weiche_task<Nachricht, T, R, A>(
                 };
                 status_senden(
                     &gui_sender,
-                    Status::Weiche { name: name.clone(), richtung: format!("{richtung:?}") },
+                    Status::Weiche { name: name.clone(), richtung: Some(richtung.clone().into()) },
                 );
                 Timer::after(schalten_zeit).await;
                 let ergebnis = gerät
@@ -201,7 +201,7 @@ async fn weiche_task<Nachricht, T, R, A>(
                         &gui_sender,
                         Status::Weiche {
                             name: name.clone(),
-                            richtung: format!("{:?}", gerät.richtung()),
+                            richtung: gerät.richtung().aktuelle_richtung().map(Into::into),
                         },
                     );
                 }
@@ -307,7 +307,7 @@ pub(super) fn starte_weiche_task<Nachricht, T, R, A>(
 where
     Nachricht: From<Ereignis> + 'static,
     T: WeichenSteuerung<R> + Clone + Debug + 'static,
-    R: Clone + Debug + 'static,
+    R: Clone + Debug + Into<WeichenStatusRichtung> + 'static,
     A: zugkontrolle_typen::nachschlagen::Nachschlagen<R, zugkontrolle_anschluss::OutputAnschluss>
         + 'static,
 {

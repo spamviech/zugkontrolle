@@ -372,7 +372,8 @@ fn weiche_schalten_start_sleep_ende() {
     assert_eq!(gerät.anschluss_fließend(&WeichenRichtung::Kurve), Fließend::Gesperrt);
     assert!(matches!(
         gui_empfänger.try_recv(),
-        Ok(Ereignis::Status(Status::Weiche { richtung, .. })) if richtung == "Kurve"
+        Ok(Ereignis::Status(Status::Weiche { richtung, .. }))
+            if richtung == Some(WeichenStatusRichtung::Gerade(WeichenRichtung::Kurve))
     ));
 }
 
@@ -491,7 +492,8 @@ fn abbrechen_während_weiche_schalten_gibt_pin_frei() {
         loop {
             if matches!(
                 gui_empfänger.try_recv(),
-                Ok(Ereignis::Status(Status::Weiche { richtung, .. })) if richtung == "Kurve"
+                Ok(Ereignis::Status(Status::Weiche { richtung, .. }))
+                    if richtung == Some(WeichenStatusRichtung::Gerade(WeichenRichtung::Kurve))
             ) {
                 break;
             }

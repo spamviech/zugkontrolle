@@ -144,7 +144,10 @@ fn gleis_weichen_steuerung_hinzufügen_und_entfernen() {
     assert!(matches!(
         smol::block_on(empfänger.recv()).expect("Weichen-Hinzufügen Antwort"),
         Ok(Some(Status::Weiche { name, richtung }))
-            if name.0 == "Weiche-Lifecycle" && richtung == "Gerade"
+            if name.0 == "Weiche-Lifecycle"
+                && richtung == Some(WeichenStatusRichtung::Gerade(
+                    zugkontrolle_gleis::weiche::gerade::Richtung::Gerade
+                ))
     ));
 
     let (empfänger, antwort) = Antwort::neu();

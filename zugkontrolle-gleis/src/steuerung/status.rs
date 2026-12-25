@@ -4,6 +4,8 @@ use zugkontrolle_anschluss::polarität::Fließend;
 
 use zugkontrolle_anschluss::level::Level;
 
+use crate::weiche;
+
 use super::{
     geschwindigkeit::{
         Fahrtrichtung, GeschwindigkeitSerialisiert, LeiterSerialisiert, MittelleiterSerialisiert,
@@ -48,8 +50,15 @@ impl GeschwindigkeitStatus {
                 geschwindigkeit,
                 fahrtrichtung: _,
             }) => Some(geschwindigkeit.len()),
-            LeiterSerialisiert::Mittelleiter(MittelleiterSerialisiert::Pwm { pin: _, polarität: _ })
-            | LeiterSerialisiert::Zweileiter(ZweileiterSerialisiert::Pwm { geschwindigkeit: _, polarität: _, fahrtrichtung: _ }) => None,
+            LeiterSerialisiert::Mittelleiter(MittelleiterSerialisiert::Pwm {
+                pin: _,
+                polarität: _,
+            })
+            | LeiterSerialisiert::Zweileiter(ZweileiterSerialisiert::Pwm {
+                geschwindigkeit: _,
+                polarität: _,
+                fahrtrichtung: _,
+            }) => None,
         }
     }
 }
@@ -63,13 +72,42 @@ pub struct StreckenabschnittStatus {
     pub fließend: Fließend,
 }
 
+/// Typisierte aktuelle Richtung einer Weiche für Statusmeldungen und die GUI-Kopie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeichenStatusRichtung {
+    /// Richtung einer einfachen, S-Kurven- oder Kreuzungsweiche.
+    Gerade(weiche::gerade::Richtung),
+    /// Richtung einer Kurvenweiche.
+    Kurve(weiche::kurve::Richtung),
+    /// Richtung einer Dreiwegeweiche.
+    Dreiwege(weiche::dreiwege::Richtung),
+}
+
+impl From<weiche::gerade::Richtung> for WeichenStatusRichtung {
+    fn from(richtung: weiche::gerade::Richtung) -> Self {
+        Self::Gerade(richtung)
+    }
+}
+
+impl From<weiche::kurve::Richtung> for WeichenStatusRichtung {
+    fn from(richtung: weiche::kurve::Richtung) -> Self {
+        Self::Kurve(richtung)
+    }
+}
+
+impl From<weiche::dreiwege::Richtung> for WeichenStatusRichtung {
+    fn from(richtung: weiche::dreiwege::Richtung) -> Self {
+        Self::Dreiwege(richtung)
+    }
+}
+
 /// GUI-Kopie einer Weiche samt Laufzeitstatus.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WeicheStatus {
     /// Name der Weiche.
     pub name: WeicheName,
-    /// Aktuelle Richtung als Anzeigename.
-    pub richtung: String, // TODO change this from a String to the correct enum
+    /// Aktuelle Richtung, sofern das Gerät eine Richtung meldet.
+    pub richtung: Option<WeichenStatusRichtung>,
 }
 
 /// GUI-Kopie eines Kontakts samt Laufzeitstatus.

@@ -350,7 +350,7 @@ async fn weiche_steuerung_aktualisieren<Nachricht, T, R, A, Serialisiert>(
 where
     Nachricht: From<Ereignis> + 'static,
     T: WeichenSteuerung<R> + MitRichtung<R> + Clone + Debug + 'static,
-    R: Clone + Debug + 'static,
+    R: Clone + Debug + Into<WeichenStatusRichtung> + 'static,
     A: zugkontrolle_typen::nachschlagen::Nachschlagen<R, zugkontrolle_anschluss::OutputAnschluss>
         + Serialisiere<Serialisiert>
         + 'static,
@@ -377,10 +377,7 @@ where
         return Ok(None);
     };
     let name = serialisiert.name.clone();
-    let status_richtung = serialisiert
-        .richtung
-        .aktuelle_richtung()
-        .map_or_else(|| format!("{:?}", serialisiert.richtung), |richtung| format!("{richtung:?}"));
+    let status_richtung = serialisiert.richtung.aktuelle_richtung().map(Into::into);
     let reserviert = serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ());
     match reserviert {
         Ergebnis::Wert { anschluss, .. } | Ergebnis::WertMitWarnungen { anschluss, .. } => {

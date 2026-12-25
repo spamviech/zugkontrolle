@@ -37,9 +37,7 @@ use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::MitSteuerung,
         geschwindigkeit::{self},
-        plan::{
-            self, PlanMitIds, Übersetzen as _,
-        },
+        plan::{self, PlanMitIds, Übersetzen as _},
         status::{GeschwindigkeitStatus, KontaktStatus, StreckenabschnittStatus, WeicheStatus},
         streckenabschnitt::{self},
     },
@@ -237,7 +235,7 @@ impl Zustand {
                     self.status_streckenabschnitt(name, *fließend);
                 },
                 Status::Weiche { name, richtung } => {
-                    self.status_weiche(name, richtung);
+                    self.status_weiche(name, *richtung);
                 },
                 Status::Kontakt { name, level } => {
                     self.status_kontakt(name, *level);
@@ -268,49 +266,34 @@ impl Zustand {
     fn status_weiche(
         &mut self,
         name: &zugkontrolle_gleis::steuerung::weiche::Name,
-        richtung: &str,
+        richtung: Option<zugkontrolle_gleis::steuerung::status::WeichenStatusRichtung>,
     ) {
-        let status = WeicheStatus { name: name.clone(), richtung: richtung.to_owned() };
+        use zugkontrolle_gleis::steuerung::status::WeichenStatusRichtung;
+
+        let status = WeicheStatus { name: name.clone(), richtung };
         let _ = self.weichen_status.insert(name.0.clone(), status);
 
-        aktualisiere_weichen_status(&mut self.gleise.weichen, name, |ziel| {
-            *ziel = match richtung {
-                "Gerade" => zugkontrolle_gleis::weiche::gerade::Richtung::Gerade,
-                "Kurve" => zugkontrolle_gleis::weiche::gerade::Richtung::Kurve,
-                _ => *ziel,
-            };
-        });
-        aktualisiere_weichen_status(&mut self.gleise.kurven_weichen, name, |ziel| {
-            *ziel = match richtung {
-                "Innen" => zugkontrolle_gleis::weiche::kurve::Richtung::Innen,
-                "Außen" => zugkontrolle_gleis::weiche::kurve::Richtung::Außen,
-                _ => *ziel,
-            };
-        });
-        aktualisiere_weichen_status(&mut self.gleise.s_kurven_weichen, name, |ziel| {
-            *ziel = match richtung {
-                "Gerade" => zugkontrolle_gleis::weiche::gerade::Richtung::Gerade,
-                "Kurve" => zugkontrolle_gleis::weiche::gerade::Richtung::Kurve,
-                _ => *ziel,
-            };
-        });
-        aktualisiere_weichen_status(&mut self.gleise.kreuzungen, name, |ziel| {
-            *ziel = match richtung {
-                "Gerade" => zugkontrolle_gleis::weiche::gerade::Richtung::Gerade,
-                "Kurve" => zugkontrolle_gleis::weiche::gerade::Richtung::Kurve,
-                _ => *ziel,
-            };
-        });
-        aktualisiere_weichen_status(&mut self.gleise.dreiwege_weichen, name, |ziel| {
-            if let Some(neue_richtung) = match richtung {
-                "Links" => Some(zugkontrolle_gleis::weiche::dreiwege::Richtung::Links),
-                "Rechts" => Some(zugkontrolle_gleis::weiche::dreiwege::Richtung::Rechts),
-                "Gerade" => Some(zugkontrolle_gleis::weiche::dreiwege::Richtung::Gerade),
-                _ => None,
-            } {
+        if let Some(WeichenStatusRichtung::Gerade(neue_richtung)) = richtung {
+            aktualisiere_weichen_status(&mut self.gleise.weichen, name, |ziel| {
+                *ziel = neue_richtung
+            });
+            aktualisiere_weichen_status(&mut self.gleise.s_kurven_weichen, name, |ziel| {
+                *ziel = neue_richtung
+            });
+            aktualisiere_weichen_status(&mut self.gleise.kreuzungen, name, |ziel| {
+                *ziel = neue_richtung
+            });
+        }
+        if let Some(WeichenStatusRichtung::Kurve(neue_richtung)) = richtung {
+            aktualisiere_weichen_status(&mut self.gleise.kurven_weichen, name, |ziel| {
+                *ziel = neue_richtung
+            });
+        }
+        if let Some(WeichenStatusRichtung::Dreiwege(neue_richtung)) = richtung {
+            aktualisiere_weichen_status(&mut self.gleise.dreiwege_weichen, name, |ziel| {
                 ziel.aktuelle_richtung = neue_richtung;
-            }
-        });
+            });
+        }
     }
 
     fn status_kontakt(&mut self, name: &str, level: zugkontrolle_anschluss::level::Level) {
