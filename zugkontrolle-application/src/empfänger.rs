@@ -81,12 +81,13 @@ impl<Nachricht, Id: Unpin> Stream for Empfänger<Nachricht, Id> {
 
 #[cfg(test)]
 mod test {
-    use super::*;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
     use std::task::{Wake, Waker};
+
+    use super::*;
 
     #[derive(Default)]
     struct Aufwecken(AtomicUsize);

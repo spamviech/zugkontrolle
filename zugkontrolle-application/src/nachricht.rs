@@ -16,8 +16,7 @@ use zugkontrolle_gleis::{
         aktualisieren::Aktualisieren,
         geschwindigkeit::{GeschwindigkeitSerialisiert, Name as GeschwindigkeitName},
         plan::{
-            AktionGeschwindigkeit, AktionStreckenabschnitt, AnyAktionSchalten, AsyncNachricht,
-            LaufzeitIds, PlanIds,
+            AktionGeschwindigkeit, AktionStreckenabschnitt, AnyAktionSchalten, LaufzeitIds, PlanIds,
         },
         streckenabschnitt::Name as StreckenabschnittName,
     },
@@ -338,19 +337,6 @@ impl From<GleiseNachricht> for Nachricht {
 impl From<Ereignis> for Nachricht {
     fn from(ereignis: Ereignis) -> Self {
         Nachricht::Modell(ereignis)
-    }
-}
-
-impl From<AsyncNachricht> for Nachricht {
-    fn from(fehler: AsyncNachricht) -> Self {
-        match fehler {
-            AsyncNachricht::Aktualisieren => {
-                Nachricht::AsyncAktualisieren { gleise_neuzeichnen: true }
-            },
-            AsyncNachricht::Fehler { titel, nachricht } => {
-                Nachricht::MessageBox(Some(MessageBox { titel, nachricht }))
-            },
-        }
     }
 }
 

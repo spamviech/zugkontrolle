@@ -1,9 +1,7 @@
 //! Tests für lebenszyklus im Modell-Thread.
 
-use super::super::test::*;
-use super::*;
-use crate::{LadenDaten, LadenErgebnis};
 use std::time::Duration;
+
 use zugkontrolle_anschluss::trigger::Trigger;
 use zugkontrolle_gleis::steuerung::{
     geschwindigkeit::{LeiterSerialisiert, MittelleiterSerialisiert},
@@ -11,6 +9,10 @@ use zugkontrolle_gleis::steuerung::{
     streckenabschnitt::StreckenabschnittSerialisiert,
 };
 use zugkontrolle_id::GleisId;
+
+use super::super::test::*;
+use super::*;
+use crate::{LadenDaten, LadenErgebnis};
 
 #[test]
 fn geschwindigkeit_und_streckenabschnitt_hinzufügen_und_entfernen() {

@@ -1,6 +1,5 @@
 //! Steuerung einer Modelleisenbahn.
 
-#[macro_use]
 pub mod aktualisieren;
 pub mod geschwindigkeit;
 pub mod kontakt;

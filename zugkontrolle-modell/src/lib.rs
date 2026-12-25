@@ -21,7 +21,6 @@ use zugkontrolle_anschluss::{
     de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
     polarität::Fließend,
 };
-
 use zugkontrolle_gleis::{
     id::{AnyId, AnyIdSteuerungSerialisiert},
     steuerung::{

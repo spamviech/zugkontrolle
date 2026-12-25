@@ -1,14 +1,16 @@
 //! Tests für geräte im Modell-Thread.
 
-use super::super::test::{einstellungen, lager, output, sperre_pins};
-use super::*;
+use std::time::{Duration, Instant};
+
 use nonempty::NonEmpty;
 use parking_lot::RwLock;
-use std::time::{Duration, Instant};
 use zugkontrolle_gleis::{
     steuerung::geschwindigkeit::{Leiter, Mittelleiter},
     weiche::gerade::{Richtung as WeichenRichtung, RichtungAnschlüsse},
 };
+
+use super::super::test::{einstellungen, lager, output, sperre_pins};
+use super::*;
 
 #[test]
 fn umdrehen_mittelleiter_reihenfolge_und_status() {

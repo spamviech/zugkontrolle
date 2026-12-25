@@ -22,9 +22,7 @@ use iced_widget::{
     scrollable::{self, Scrollable},
     text_input::{self, TextInput},
 };
-use zugkontrolle_anschluss::{
-    OutputSerialisiert, polarität::Polarität,
-};
+use zugkontrolle_anschluss::{OutputSerialisiert, polarität::Polarität};
 use zugkontrolle_argumente::I2cSettings;
 use zugkontrolle_gleis::steuerung::{
     geschwindigkeit,

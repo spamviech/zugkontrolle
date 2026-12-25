@@ -34,8 +34,7 @@ use crate::{
 /// Die GUI-Kopie einer [`Kreuzung`].
 type Steuerung = WeicheSerialisiert<Richtung, RichtungAnschlüsseSerialisiert>;
 /// Serialisierbare Darstellung der Steuerung einer [`Kreuzung`].
-type AnschlüsseSerialisiert =
-    WeicheSerialisiert<Richtung, RichtungAnschlüsseSerialisiert>;
+type AnschlüsseSerialisiert = WeicheSerialisiert<Richtung, RichtungAnschlüsseSerialisiert>;
 
 /// Definition einer Kreuzung.
 #[alias_serialisiert_unit(AnschlüsseSerialisiert)]

@@ -2,8 +2,6 @@
 
 use std::{collections::HashMap, fmt::Debug, io, mem, time::Instant};
 
-use smol::channel::Sender;
-
 use bincode_next::error::EncodeError;
 use iced::{
     Rectangle, Renderer,
@@ -14,6 +12,7 @@ use iced::{
     },
 };
 use nonempty::NonEmpty;
+use smol::channel::Sender;
 use zugkontrolle_argumente::ModusArgument;
 use zugkontrolle_gleis::{
     steuerung::{
@@ -35,9 +34,7 @@ use zugkontrolle_typen::{
 };
 
 use crate::{
-    daten::{
-        GeschwindigkeitEntferntFehler, StreckenabschnittEntferntFehler, Zustand,
-    },
+    daten::{GeschwindigkeitEntferntFehler, StreckenabschnittEntferntFehler, Zustand},
     nachricht::{Gehalten, Nachricht},
     util::berechne_canvas_position,
 };
@@ -112,7 +109,8 @@ pub struct Gleise<AktualisierenNachricht> {
 impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     /// Erstelle ein neues, leeres [`Gleise`]-struct.
     #[must_use]
-    /// Der Nachrichtenkanal sollte unbegrenzt sein, da Aktualisierungen nicht blockierend gesendet werden.
+    /// Der Nachrichtenkanal sollte unbegrenzt sein, da Aktualisierungen nicht blockierend gesendet
+    /// werden.
     pub fn neu(
         zugtyp: Zugtyp,
         modus: Modus,

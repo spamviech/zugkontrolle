@@ -37,7 +37,7 @@ use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::MitSteuerung,
         geschwindigkeit::{self},
-        plan::{self, PlanMitIds, Übersetzen as _},
+        plan::{self, PlanMitIds},
         status::{GeschwindigkeitStatus, KontaktStatus, StreckenabschnittStatus, WeicheStatus},
         streckenabschnitt::{self},
     },
@@ -182,24 +182,8 @@ pub(crate) struct Zustand {
     gleise: GleiseDaten,
     /// Aktuell bekannte Pläne.
     ///
-    /// Pläne referenzieren Steuerungen nur über Ids/Namen,
-    /// siehe [`Zustand::verknüpfe`] um einen ausführbaren [`Plan`] zu erhalten.
+    /// Pläne referenzieren Steuerungen nur über Laufzeit-Ids und Namen.
     pläne: HashMap<plan::Name, PlanMitIds>,
-}
-
-/// Fehler beim Verknüpfen der Ids eines [`PlanMitIds`] in die zugehörigen Steuerungen.
-#[derive(Debug, Clone)]
-pub enum VerknüpfenFehler {
-    /// Es gibt keinen Plan mit dem Namen.
-    PlanNichtGefunden(plan::Name),
-    /// Die [`Geschwindigkeit`] wurde nicht gefunden.
-    GeschwindigkeitNichtGefunden(geschwindigkeit::Name),
-    /// Der [`Streckenabschnitt`] wurde nicht gefunden.
-    StreckenabschnittNichtGefunden(streckenabschnitt::Name),
-    /// Das Gleis wurde nicht gefunden.
-    GleisNichtGefunden(AnyId),
-    /// Das Gleis hat keine Steuerung.
-    KeineSteuerung(AnyId),
 }
 
 /// Die gesuchte [`Geschwindigkeit`] wurde entfernt.
@@ -328,11 +312,6 @@ impl Zustand {
         &self.zugtyp
     }
 
-    /// Erhalte die aktuell bekannten [Geschwindigkeiten](Geschwindigkeit).
-    pub(crate) fn geschwindigkeiten(&self) -> &GeschwindigkeitMap {
-        &self.geschwindigkeiten
-    }
-
     /// Erhalte die GUI-Kopien aller Geschwindigkeiten.
     pub(crate) fn geschwindigkeits_status(
         &self,
@@ -342,14 +321,6 @@ impl Zustand {
 
     /// Erhalte die GUI-Kopie einer Geschwindigkeit.
     pub(crate) fn geschwindigkeit_status(
-        &self,
-        name: &geschwindigkeit::Name,
-    ) -> Result<&GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
-        self.geschwindigkeiten.get(name).ok_or_else(|| GeschwindigkeitEntferntFehler(name.clone()))
-    }
-
-    /// Erhalte die GUI-Kopie einer Geschwindigkeit.
-    pub(crate) fn geschwindigkeit(
         &self,
         name: &geschwindigkeit::Name,
     ) -> Result<&GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
@@ -397,11 +368,6 @@ impl Zustand {
             .ok_or_else(|| GeschwindigkeitEntferntFehler(name.clone()))
     }
 
-    /// Erhalte die aktuell bekannten [Streckenabschnitte](Streckenabschnitt).
-    pub(crate) fn streckenabschnitte(&self) -> &StreckenabschnittMap {
-        &self.streckenabschnitte
-    }
-
     /// Erhalte die GUI-Kopien aller Streckenabschnitte.
     pub(crate) fn streckenabschnitt_status_map(&self) -> &StreckenabschnittMap {
         &self.streckenabschnitte
@@ -415,20 +381,6 @@ impl Zustand {
         self.streckenabschnitte
             .get(name)
             .map(|(status, _)| status)
-            .ok_or_else(|| StreckenabschnittEntferntFehler(name.clone()))
-    }
-
-    /// Erhalte eine Referenz des [Streckenabschnittes](Streckenabschnitt)
-    /// und der assoziierten [Geschwindigkeit] mit Name `name`.
-    pub(crate) fn streckenabschnitt(
-        &self,
-        name: &streckenabschnitt::Name,
-    ) -> Result<
-        &(StreckenabschnittStatus, Option<geschwindigkeit::Name>),
-        StreckenabschnittEntferntFehler,
-    > {
-        self.streckenabschnitte
-            .get(name)
             .ok_or_else(|| StreckenabschnittEntferntFehler(name.clone()))
     }
 

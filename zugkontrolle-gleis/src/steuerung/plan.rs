@@ -5,18 +5,11 @@
 //! über das Modell-Thread-Protokoll; die alten handle-basierten Ausführungs- und
 //! Aktualisierungspfade werden nicht mehr verwendet.
 
-use std::{
-    convert::Infallible,
-    fmt::Debug,
-    sync::mpsc::{RecvError, Sender},
-    thread::JoinHandle,
-    time::Duration,
-};
+use std::{convert::Infallible, fmt::Debug, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use zugkontrolle_anschluss::polarität::Fließend;
 use zugkontrolle_id::{GleisId, Repräsentation};
-use zugkontrolle_typen::nachschlagen::Nachschlagen as _;
 use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
 
 use crate::{
@@ -24,35 +17,19 @@ use crate::{
     kreuzung::Kreuzung,
     kurve::Kurve,
     steuerung::{
-        aktualisieren::Steuerung,
-        geschwindigkeit::{self, Fahrtrichtung, Geschwindigkeit},
-        kontakt::Kontakt,
-        streckenabschnitt::{self, Streckenabschnitt},
+        geschwindigkeit::{self, Fahrtrichtung},
+        streckenabschnitt,
         weiche::{Weiche, WeicheSerialisiert},
     },
     weiche,
     zugtyp::Zugtyp,
 };
 
-/// Name eines [`Plans`](Plan).
+/// Name eines gespeicherten Fahrplans.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Name(pub String);
 
-/// Bei einer asynchronen Aktion aufgetretene Nachricht.
-#[derive(Debug)]
-pub enum AsyncNachricht {
-    /// Aktualisiere das GUI, damit Zustands-Änderungen korrekt dargestellt werden.
-    Aktualisieren,
-    /// Behandle einen bei einer asynchronen Aktion aufgetretenen Fehler.
-    Fehler {
-        /// Der Titel der Fehlermeldung.
-        titel: String,
-        /// Die Nachricht der Fehlermeldung.
-        nachricht: String,
-    },
-}
-
-/// Einstellungen, die das [`Ausführen`] von Aktionen beeinflussen.
+/// Einstellungen, die die Ausführung von Aktionen beeinflussen.
 #[expect(missing_copy_implementations, reason = "Zu groß für Copy.")]
 #[derive(Debug, Clone)]
 pub struct Einstellungen {
@@ -126,125 +103,21 @@ impl From<&Zugtyp> for Einstellungen {
     }
 }
 
-/// Etwas ausführbares.
-pub trait Ausführen {
-    /// Mögliche Fehler, die beim ausführen auftreten können.
-    type Fehler;
-
-    /// Ausführen im aktuellen Thread. Kann den aktuellen Thread blockieren.
-    ///
-    /// ## Errors
-    ///
-    /// Fehler beim Ausführen. Details hängen vom implementierenden Typ ab.
-    fn ausführen(&mut self, einstellungen: Einstellungen) -> Result<(), Self::Fehler>;
-
-    /// Erstelle einen neuen Thread aus und führe es dort aus.
-    /// Wenn ein Fehler auftritt wird dieser über den Channel gesendet.
-    fn async_ausführen<Nachricht: 'static + From<AsyncNachricht> + Send>(
-        &mut self,
-        einstellungen: Einstellungen,
-        sender: Sender<Nachricht>,
-    ) -> JoinHandle<()>;
-}
-
-/// Erzeuge eine `Nachricht`, die eine Änderung des Zustands signalisiert.
-pub(crate) fn erzeuge_aktualisieren_nachricht<Nachricht: From<AsyncNachricht>>() -> Nachricht {
-    AsyncNachricht::Aktualisieren.into()
-}
-
-/// Führe etwas, das [`Ausführen`] implementiert, in einem neuen Thread aus.
-macro_rules! async_ausführen {
-    (
-        $sender: expr,
-        $erzeuge_aktualisieren_nachricht: expr,
-        $erzeuge_fehler_nachricht: expr,
-        $aktion_beschreibung: expr,
-        $funktion: ident ($self:expr $(=> $as_mut: ident)? $(, $($args: tt)*)?)
-    ) => {{
-        let mut clone = $self.clone();
-        std::thread::spawn(move || {
-            let sende_nachricht = |nachricht|
-            if let Err(fehler) = $sender.send(nachricht) {
-                log::error!(
-                    "Kein Empfänger wartet auf die Fehlermeldung {}: {fehler}",
-                    $aktion_beschreibung,
-                )
-            };
-            #[expect(unused_mut, reason = "Erlaube verwendung mit impl FnMut.")]
-            if let Err(fehler) = $funktion(&mut clone $(.$as_mut())? $(, $($args)*)?) {
-                sende_nachricht($erzeuge_fehler_nachricht(clone, fehler))
-            } else if let Some(mut erzeuge_nachricht) = $erzeuge_aktualisieren_nachricht {
-                sende_nachricht(erzeuge_nachricht());
-            } else {
-                // Keine zu sendende Nachricht.
-            }
-        })
-    }}
-}
-
-/// Implementiere ausführen, unter der Annahme, dass der Typ eine `ausführen`-Methode ohne weitere
-/// Argumente implementiert.
-macro_rules! impl_ausführen_simple {
-    ($type:ty, $ausführen:ident, $fehler:ty, $aktion_beschreibung:expr) => {
-        impl Ausführen for $type {
-            type Fehler = $fehler;
-
-            fn ausführen(&mut self, _einstellungen: Einstellungen) -> Result<(), Self::Fehler> {
-                self.$ausführen()
-            }
-
-            fn async_ausführen<Nachricht: 'static + From<AsyncNachricht> + Send>(
-                &mut self,
-                _einstellungen: Einstellungen,
-                sender: Sender<Nachricht>,
-            ) -> JoinHandle<()> {
-                let erzeuge_fehler_nachricht = |clone, fehler| {
-                    AsyncNachricht::Fehler {
-                        titel: format!("{clone:?}"),
-                        nachricht: format!("{fehler:?}"),
-                    }
-                    .into()
-                };
-                let ausführen = Self::$ausführen;
-                async_ausführen!(
-                    sender,
-                    Some(erzeuge_aktualisieren_nachricht),
-                    erzeuge_fehler_nachricht,
-                    $aktion_beschreibung,
-                    ausführen(self)
-                )
-            }
-        }
-    };
-}
-
 #[expect(clippy::module_name_repetitions, reason = "Sollte nicht direkt verwendet werden.")]
-/// Ein Fahrplan. Wird normalerweise über das [`Plan`]-alias verwendet.
+/// Ein Fahrplan.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanEnum<Aktion> {
-    /// Alle [`Aktionen`](Aktion) des Plans.
+    /// Die Aktionen des Plans.
     pub aktionen: Vec<Aktion>,
     /// Werden die Aktionen nach ausführen der letzten wiederholt?
     pub endlosschleife: bool,
 }
 
-/// Ein Fahrplan.
-pub type Plan = PlanEnum<Aktion>;
-
-/// Fehler beim Ausführen eines Plans.
-#[derive(Debug)]
-pub struct Fehler {
-    /// Der aufgetretene Fehler.
-    pub fehler: AktionFehler,
-    /// Der Index des aufgetretenen Fehlers.
-    pub aktion: usize,
-}
-
 /// Bündelt die Typen, mit denen ein Plan auf Steuerungen verweist.
 pub trait PlanIds {
-    /// Verweis auf eine [`Geschwindigkeit`].
+    /// Verweis auf eine [`Geschwindigkeit`](geschwindigkeit::Geschwindigkeit).
     type Geschwindigkeit;
-    /// Verweis auf einen [`Streckenabschnitt`].
+    /// Verweis auf einen [`Streckenabschnitt`](streckenabschnitt::Streckenabschnitt).
     type Streckenabschnitt;
     /// Verweis auf die Steuerung einer [`Weiche`](weiche::gerade::Weiche),
     /// [`SKurvenWeiche`](weiche::s_kurve::SKurvenWeiche) oder
@@ -254,7 +127,7 @@ pub trait PlanIds {
     type KurvenWeiche;
     /// Verweis auf die Steuerung einer [`DreiwegeWeiche`](weiche::dreiwege::DreiwegeWeiche).
     type DreiwegeWeiche;
-    /// Verweis auf einen [`Kontakt`].
+    /// Verweis auf einen [`Kontakt`](crate::steuerung::kontakt::Kontakt).
     type Kontakt;
 }
 
@@ -309,7 +182,7 @@ impl<W, S, K> GeradeWeicheId<W, S, K> {
     }
 }
 
-/// Die Id eines [`Kontaktes`](Kontakt), gespeichert in einer [`Gerade`](crate::gerade::Gerade)
+/// Die Id eines [`Kontaktes`](crate::steuerung::kontakt::Kontakt), gespeichert in einer [`Gerade`](crate::gerade::Gerade)
 /// oder [`Kurve`](crate::kurve::Kurve).
 ///
 /// Die Ids der verschiedenen Gleis-Arten sind nur innerhalb ihrer Art eindeutig.
@@ -344,16 +217,16 @@ impl<G, K> KontaktId<G, K> {
 pub enum LaufzeitIds {}
 
 impl PlanIds for LaufzeitIds {
-    type Geschwindigkeit = geschwindigkeit::Name;
-    type Streckenabschnitt = streckenabschnitt::Name;
+    type DreiwegeWeiche = GleisId<weiche::dreiwege::DreiwegeWeiche>;
     type GeradeWeiche = GeradeWeicheId<
         GleisId<weiche::gerade::Weiche>,
         GleisId<weiche::s_kurve::SKurvenWeiche>,
         GleisId<Kreuzung>,
     >;
-    type KurvenWeiche = GleisId<weiche::kurve::KurvenWeiche>;
-    type DreiwegeWeiche = GleisId<weiche::dreiwege::DreiwegeWeiche>;
+    type Geschwindigkeit = geschwindigkeit::Name;
     type Kontakt = KontaktId<GleisId<Gerade>, GleisId<Kurve>>;
+    type KurvenWeiche = GleisId<weiche::kurve::KurvenWeiche>;
+    type Streckenabschnitt = streckenabschnitt::Name;
 }
 
 /// Verweise über die [`Repräsentation`] der Ids und Namen (speicherbar).
@@ -361,25 +234,12 @@ impl PlanIds for LaufzeitIds {
 pub enum SerialisiertIds {}
 
 impl PlanIds for SerialisiertIds {
-    type Geschwindigkeit = geschwindigkeit::Name;
-    type Streckenabschnitt = streckenabschnitt::Name;
-    type GeradeWeiche = GeradeWeicheId<Repräsentation, Repräsentation, Repräsentation>;
-    type KurvenWeiche = Repräsentation;
     type DreiwegeWeiche = Repräsentation;
+    type GeradeWeiche = GeradeWeicheId<Repräsentation, Repräsentation, Repräsentation>;
+    type Geschwindigkeit = geschwindigkeit::Name;
     type Kontakt = KontaktId<Repräsentation, Repräsentation>;
-}
-
-/// Verweise über die Steuerungen selbst, siehe [`Aktion`].
-#[derive(Debug, Clone, Copy)]
-pub enum HandleIds {}
-
-impl PlanIds for HandleIds {
-    type Geschwindigkeit = Geschwindigkeit;
-    type Streckenabschnitt = Steuerung<Streckenabschnitt>;
-    type GeradeWeiche = Steuerung<GeradeWeiche>;
-    type KurvenWeiche = Steuerung<KurvenWeiche>;
-    type DreiwegeWeiche = Steuerung<DreiwegeWeiche>;
-    type Kontakt = Steuerung<Kontakt>;
+    type KurvenWeiche = Repräsentation;
+    type Streckenabschnitt = streckenabschnitt::Name;
 }
 
 /// Eine Aktion in einem Fahrplan, die Steuerungen über ihre Ids referenziert.
@@ -403,7 +263,7 @@ pub trait Übersetzen<Von: PlanIds, Nach: PlanIds> {
     /// Der Fehler, wenn ein Verweis nicht konvertiert werden kann.
     type Fehler;
 
-    /// Konvertiere den Verweis auf eine [`Geschwindigkeit`].
+    /// Konvertiere den Verweis auf eine [`Geschwindigkeit`](geschwindigkeit::Geschwindigkeit).
     ///
     /// ## Errors
     ///
@@ -413,7 +273,7 @@ pub trait Übersetzen<Von: PlanIds, Nach: PlanIds> {
         geschwindigkeit: <Von as PlanIds>::Geschwindigkeit,
     ) -> Result<<Nach as PlanIds>::Geschwindigkeit, Self::Fehler>;
 
-    /// Konvertiere den Verweis auf einen [`Streckenabschnitt`].
+    /// Konvertiere den Verweis auf einen [`Streckenabschnitt`](streckenabschnitt::Streckenabschnitt).
     ///
     /// ## Errors
     ///
@@ -453,7 +313,7 @@ pub trait Übersetzen<Von: PlanIds, Nach: PlanIds> {
         weiche: <Von as PlanIds>::DreiwegeWeiche,
     ) -> Result<<Nach as PlanIds>::DreiwegeWeiche, Self::Fehler>;
 
-    /// Konvertiere den Verweis auf einen [`Kontakt`].
+    /// Konvertiere den Verweis auf einen [`Kontakt`](crate::steuerung::kontakt::Kontakt).
     ///
     /// ## Errors
     ///
@@ -607,7 +467,7 @@ pub type DreiwegeWeicheSerialisiert = WeicheSerialisiert<
     weiche::dreiwege::RichtungAnschlüsseSerialisiert,
 >;
 
-/// Eine Aktionen in einem Fahrplan.
+/// Eine Aktion in einem Fahrplan.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AktionEnum<Geschwindigkeit, Streckenabschnitt, Schalten, Warten> {
     /// Eine [`AktionGeschwindigkeit`].
@@ -618,34 +478,15 @@ pub enum AktionEnum<Geschwindigkeit, Streckenabschnitt, Schalten, Warten> {
     Schalten(Schalten),
     /// Eine [`AktionWarten`].
     Warten(Warten),
-    /// Ausführen eines [`Plans`](Plan).
+    /// Einen verschachtelten [`PlanEnum`] ausführen.
     Ausführen(PlanEnum<Self>),
 }
 
-/// Eine Aktionen in einem Fahrplan.
-pub type Aktion =
-    AktionEnum<AktionGeschwindigkeit, AktionStreckenabschnitt, AnyAktionSchalten, AktionWarten>;
-
-/// Ein Fehler der beim Ausführen einer [`Aktion`] auftreten kann.
-#[derive(Debug)]
-pub enum AktionFehler {
-    /// Fehler beim Ausführen einer [`AktionGeschwindigkeit`].
-    Geschwindigkeit(geschwindigkeit::Fehler),
-    /// Fehler beim Ausführen einer [`AktionStreckenabschnitt`].
-    Streckenabschnitt(zugkontrolle_anschluss::Fehler),
-    /// Fehler beim Ausführen einer [`AktionSchalten`].
-    Schalten(zugkontrolle_anschluss::Fehler),
-    /// Fehler beim Ausführen einer [`AktionWarten`].
-    Warten(RecvError),
-    /// Fehler beim Ausführen eines [`Plans`](Plan).
-    Ausführen(Box<Fehler>),
-}
-
-/// Eine Aktion mit einer [`Geschwindigkeit`].
+/// Eine Aktion mit einer [`Geschwindigkeit`](geschwindigkeit::Geschwindigkeit).
 ///
-/// Der Typ-Parameter `G` bestimmt, wie auf die [`Geschwindigkeit`] verwiesen wird.
+/// Der Typ-Parameter `G` bestimmt, wie auf die [`Geschwindigkeit`](geschwindigkeit::Geschwindigkeit) verwiesen wird.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum AktionGeschwindigkeit<G = Geschwindigkeit> {
+pub enum AktionGeschwindigkeit<G> {
     /// Einstellen der Fahrgeschwindigkeit.
     Geschwindigkeit {
         /// Die Anschlüsse zur Steuerung der Geschwindigkeit.
@@ -668,7 +509,7 @@ pub enum AktionGeschwindigkeit<G = Geschwindigkeit> {
 }
 
 impl<G> AktionGeschwindigkeit<G> {
-    /// Wende eine Funktion auf den Verweis auf die [`Geschwindigkeit`] an.
+    /// Wende eine Funktion auf den Verweis auf die [`Geschwindigkeit`](geschwindigkeit::Geschwindigkeit) an.
     ///
     /// ## Errors
     ///
@@ -697,9 +538,9 @@ impl<G> AktionGeschwindigkeit<G> {
     }
 }
 
-/// Eine Aktion mit einem [`Streckenabschnitt`].
+/// Eine Aktion mit einem [`Streckenabschnitt`](streckenabschnitt::Streckenabschnitt).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum AktionStreckenabschnitt<S = Steuerung<Streckenabschnitt>> {
+pub enum AktionStreckenabschnitt<S> {
     /// Strom auf einem Streckenabschnitt einstellen.
     Strom {
         /// Die Anschlüsse zur Steuerung des Streckenabschnittes.
@@ -709,16 +550,12 @@ pub enum AktionStreckenabschnitt<S = Steuerung<Streckenabschnitt>> {
     },
 }
 
-/// Eine Aktion mit einer [`Weiche`].
+/// Eine Aktion mit einer [`Weiche`](weiche::gerade::Weiche).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum AnyAktionSchalten<
-    Gerade = Steuerung<GeradeWeiche>,
-    Kurve = Steuerung<KurvenWeiche>,
-    Dreiwege = Steuerung<DreiwegeWeiche>,
-> {
+pub enum AnyAktionSchalten<Gerade, Kurve, Dreiwege> {
     /// Schalten einer [Weiche](weiche::gerade::Weiche),
     /// [`SKurvenWeiche`](weiche::s_kurve::SKurvenWeiche)
-    /// oder [`Kreuzung`](crate::gleis::kreuzung::Kreuzung).
+    /// oder [`Kreuzung`](crate::kreuzung::Kreuzung).
     SchalteGerade(AktionSchalten<Gerade, weiche::gerade::Richtung>),
     /// Schalten einer [`KurvenWeiche`](weiche::kurve::KurvenWeiche).
     SchalteKurve(AktionSchalten<Kurve, weiche::kurve::Richtung>),
@@ -737,8 +574,8 @@ pub struct AktionSchalten<Weiche, Richtung> {
 
 /// Eine Warte-Aktion.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum AktionWarten<K = Steuerung<Kontakt>> {
-    /// Warte auf das Auslösen eines [`Kontaktes`](Kontakt).
+pub enum AktionWarten<K> {
+    /// Warte auf das Auslösen eines [`Kontaktes`](crate::steuerung::kontakt::Kontakt).
     WartenAuf {
         /// Die Anschlüsse des Kontaktes.
         kontakt: K,
@@ -752,7 +589,7 @@ pub enum AktionWarten<K = Steuerung<Kontakt>> {
 }
 
 impl<S> AktionStreckenabschnitt<S> {
-    /// Wende eine Funktion auf den Verweis auf den [`Streckenabschnitt`] an.
+    /// Wende eine Funktion auf den Verweis auf den [`Streckenabschnitt`](streckenabschnitt::Streckenabschnitt) an.
     ///
     /// ## Errors
     ///
@@ -770,7 +607,7 @@ impl<S> AktionStreckenabschnitt<S> {
 }
 
 impl<K> AktionWarten<K> {
-    /// Wende eine Funktion auf den Verweis auf den [`Kontakt`] an.
+    /// Wende eine Funktion auf den Verweis auf den [`Kontakt`](crate::steuerung::kontakt::Kontakt) an.
     ///
     /// ## Errors
     ///

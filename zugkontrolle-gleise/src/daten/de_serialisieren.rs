@@ -2,8 +2,6 @@
 
 use std::{collections::HashMap, fs, io, path::Path};
 
-use smol::channel::Sender;
-
 use bincode_next::{
     self,
     config::{
@@ -16,6 +14,7 @@ use bincode_next::{
 use nonempty::NonEmpty;
 use rstar::primitives::{GeomWithData, Rectangle};
 use serde::{Deserialize, de::DeserializeOwned};
+use smol::channel::Sender;
 use zugkontrolle_anschluss::{
     Lager,
     de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
@@ -30,8 +29,8 @@ use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::{Aktualisieren, MitSteuerung},
         geschwindigkeit::{
-            self, LeiterVariante, Mittelleiter, MittelleiterSerialisiert,
-            Zweileiter, ZweileiterSerialisiert,
+            self, LeiterVariante, Mittelleiter, MittelleiterSerialisiert, Zweileiter,
+            ZweileiterSerialisiert,
         },
         plan::{self, IdsSerialisieren, LaufzeitIds, SerialisiertIds, Übersetzen},
         status::{GeschwindigkeitStatus, StreckenabschnittStatus},
@@ -570,24 +569,15 @@ impl ZugtypSerialisiert {
 impl Zustand {
     /// Erzeuge eine Serialisierbare Repräsentation.
     pub(crate) fn serialisiere(&self) -> ZustandSerialisiert {
-        let Zustand { zugtyp, geschwindigkeiten, streckenabschnitte, gleise, pläne, weichen_status: _, kontakt_status: _ } = self;
-        /// Serialisiere das erste Argument, klone alle folgenden.
-        macro_rules! serialisiere_head_clone_tail {
-            ($head: ident $(, $tail: ident)* $(,)?) => {
-                ($head.serialisiere() $(, $tail.clone())*)
-            };
-        }
-        /// Erzeuge eine serialisierbare Darstellung für die jeweiligen [`HashMaps`](HashMap).
-        macro_rules! serialisiere_maps {
-            ($(($($matching: ident),*): $map: ident - $serialize_id: ident),* $(,)?) => {$(
-                #[expect(clippy::allow_attributes, reason = "unused_parens nur bei Aufruf mit einem einzelnen Argument.")]
-                #[allow(unused_parens, reason = "Aufruf mit einem einzelnen Argument.")]
-                let $map = $map
-                    .iter()
-                    .map(|(id, ($($matching),*))| (id.$serialize_id(), serialisiere_head_clone_tail!($($matching),*)))
-                    .collect();
-            )*};
-        }
+        let Zustand {
+            zugtyp,
+            geschwindigkeiten,
+            streckenabschnitte,
+            gleise,
+            pläne,
+            weichen_status: _,
+            kontakt_status: _,
+        } = self;
         let geschwindigkeiten = geschwindigkeiten
             .iter()
             .map(|(name, status)| (name.clone(), status.serialisiert.clone()))
@@ -712,51 +702,9 @@ impl ZustandSerialisiert {
 
         let mut laden_fehler: Vec<LadenFehler> = Vec::new();
 
-        /// Reserviere die benötigten Anschlüsse für die übergebenen [`HashMaps`](HashMap).
-        macro_rules! reserviere_maps {
-            ($anschlüsse: ident => $($elemente: ident $(, $extra_info: ident)?);* $(;)? ) => {$(
-                #[expect(clippy::allow_attributes, reason = "unused_parens")]
-                #[allow(unused_parens, reason = "Aufruf mit einem einzelnen Argument.")]
-                let ($elemente, $anschlüsse) = $elemente.into_iter().fold(
-                    (HashMap::new(), $anschlüsse),
-                    |(mut elemente, anschlüsse), (name, (serialisiert $(, $extra_info)?))| {
-                        let ergebnis = serialisiert.reserviere(lager, anschlüsse, (), &(), &mut ());
-                        let (anschluss, fehler, anschlüsse) = match ergebnis {
-                            Ergebnis::Wert { anschluss, anschlüsse } => {
-                                (Some(anschluss), None, anschlüsse)
-                            },
-                            Ergebnis::WertMitWarnungen { anschluss, fehler, anschlüsse } => {
-                                (Some(anschluss), Some(fehler), anschlüsse)
-                            },
-                            Ergebnis::Fehler { fehler, anschlüsse } => {
-                                (None, Some(fehler), anschlüsse)
-                            },
-                        };
-                        if let Some(anschluss) = anschluss {
-                            // Name ist eindeutig, da die serialisierte Struktur ebenfalls eine HashMap war.
-                            let _ = elemente.insert(name, (anschluss $(, $extra_info.clone())?));
-                        }
-                        if let Some(fehler) = fehler {
-                            laden_fehler.extend(fehler.map(LadenFehler::from));
-                        }
-                        (elemente, anschlüsse)
-                    },
-                );
-            )*};
-        }
-
         let geschwindigkeiten = geschwindigkeiten
             .into_iter()
-            .map(|(name, serialisiert)| {
-                (
-                    name,
-                    GeschwindigkeitStatus::neu(
-                        serialisiert,
-                        0,
-                        None,
-                    ),
-                )
-            })
+            .map(|(name, serialisiert)| (name, GeschwindigkeitStatus::neu(serialisiert, 0, None)))
             .collect::<HashMap<_, _>>();
         let streckenabschnitte = streckenabschnitte
             .into_iter()
@@ -973,7 +921,7 @@ mod test {
     use zugkontrolle_argumente::I2cSettings;
     use zugkontrolle_gleis::{
         gerade::GeradeUnit,
-        id::{AnyId, AnyIdSteuerungSerialisiert},
+        id::AnyIdSteuerungSerialisiert,
         steuerung::{
             aktualisieren::Aktualisieren,
             geschwindigkeit::{self, GeschwindigkeitSerialisiert, MittelleiterSerialisiert},
@@ -998,7 +946,7 @@ mod test {
 
     use super::{LadenFehler, UnbekannteReferenz};
     use crate::daten::{
-        VerknüpfenFehler, Zustand,
+        Zustand,
         v4::{GleisSerialisiert, GleiseDatenSerialisiert},
         v6::{ZugtypSerialisiert, ZustandSerialisiert},
     };

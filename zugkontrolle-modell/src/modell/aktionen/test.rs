@@ -1,12 +1,14 @@
 //! Tests für aktionen im Modell-Thread.
 
-use super::super::test::*;
-use super::*;
 use std::{future::Future, rc::Rc, time::Duration};
+
 use zugkontrolle_gleis::{
     steuerung::streckenabschnitt, weiche::gerade::Richtung as WeichenRichtung,
 };
 use zugkontrolle_id::GleisId;
+
+use super::super::test::*;
+use super::*;
 
 fn mit_registry<F, Fut, R>(registry: Registry, aufrufen: F) -> R
 where

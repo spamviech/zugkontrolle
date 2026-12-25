@@ -1,7 +1,8 @@
 //! Schaltbare Gleise.
 
-use serde::{Deserialize, Serialize};
 use std::{fmt::Debug, hash::Hash, mem};
+
+use serde::{Deserialize, Serialize};
 use zugkontrolle_anschluss::{
     Fehler, Lager, OutputAnschluss,
     de_serialisieren::{self, Anschlüsse, Reserviere, Serialisiere},

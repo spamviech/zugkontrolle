@@ -263,31 +263,32 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
     That is feasible, and it is the cleaner lock-free asynchronous bridge.
 - [x] Add a unit test that verifies Weichen-status directions preserve the typed enum value
   without string conversion.
-- [ ] Remove the remaining handle-based plan execution and update paths (including
-  `Ausführen`, `async_ausführen!`, and `aktualisieren::Steuerung<T>`); simplify or remove
+- [x] Remove the remaining handle-based plan execution and update paths (including
+  the `Ausführen` trait, `async_ausführen!`, and `aktualisieren::Steuerung<T>`); simplify or remove
   `aktualisieren.rs` as needed, and verify the legacy symbols are absent with `rg`.
 - [ ] Run `cargo fmt --check`, `cargo clippy --workspace --all-targets`, and
   `cargo test --workspace` after the cleanup.
 - [ ] Fix remaining cargo and clippy warnings.
 
 **Automated Verification** (Modell-Tests mit `smol::future::block_on`, Build ohne `raspi`):
-- [ ] `modell::test::umdrehen_mittelleiter_reihenfolge_und_status` (Unit): Geschwindigkeit 0 → Wartezeit ≥ `stopp_zeit` → Umdrehen an → ≥ `umdrehen_zeit` → aus; Status-Ereignisse in Reihenfolge.
-- [ ] `modell::test::fahrtrichtung_zweileiter` (Unit).
-- [ ] `modell::test::weiche_schalten_start_sleep_ende` (Unit): Richtung gesetzt, Pin `Fließend`, ≥ `schalten_zeit`, Pin `Gesperrt`.
-- [ ] `modell::test::weiche_fehler_setzt_richtung_zurück` (Unit).
-- [ ] `modell::test::strom_status` (Unit).
-- [ ] `modell::test::warten_auf_kontakt_trigger` (Unit): `Ausgelöst(level)` beantwortet Waiter nur bei passendem `trigger`; Kontakt-Task blockiert dabei nicht.
-- [ ] `modell::test::abbrechen_während_weiche_schalten_gibt_pin_frei` (Unit): Plan-Task wird während `schalten_zeit` gedroppt, Pin endet `Gesperrt`.
-- [ ] `modell::test::abgebrochene_befehle_werden_übersprungen` (Unit): geschlossene Antwort ⇒ Befehl wird nicht ausgeführt.
-- [ ] `modell::test::entnehmen_wartet_auf_laufende_aktion` (Unit): `Entnehmen` wird nach in der Queue liegenden Befehlen bedient.
-- [ ] `modell::test::plan_abbruch_bei_fehler_mit_index`, `plan_endlosschleife_abbrechen`, `plan_verschachtelt` (Unit).
-- [ ] `modell::test::gerät_fifo_queue` (Unit): zwei Aktionen auf demselben Gerät laufen nacheinander (FIFO), verschiedene Geräte verschachtelt.
-- [ ] `modell::test::gleis_entfernt_fehler` (Unit): Aktion auf entferntes Gleis ⇒ `GleisNichtGefunden`.
-- [ ] `modell::test::steuerung_anpassen_wiederherstellen` (Unit): Reservieren schlägt fehl ⇒ alter Zustand wiederhergestellt.
-- [ ] `modell::test::beenden_gibt_hardware_frei` (Unit): `ModellHandle` droppen beendet den Thread.
-- [ ] `gleise::test::status_ereignis_aktualisiert_kopie` (Unit); `gleise::test::speichern_laden_roundtrip_mit_kopie` (Unit).
-- [ ] `rg "Arc<Mutex|smol::lock|async_lock" zugkontrolle-gleis/src zugkontrolle-gleise/src` findet keine Vorkommen; `rg "aktualisieren::Steuerung|SteuerungMaps|async_ausführen!"` findet nichts.
-- [ ] `cargo fmt --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` passes.
+- [x] `modell::test::umdrehen_mittelleiter_reihenfolge_und_status` (Unit): Geschwindigkeit 0 → Wartezeit ≥ `stopp_zeit` → Umdrehen an → ≥ `umdrehen_zeit` → aus; Status-Ereignisse in Reihenfolge.
+- [x] `modell::test::fahrtrichtung_zweileiter` (Unit).
+- [x] `modell::test::weiche_schalten_start_sleep_ende` (Unit): Richtung gesetzt, Pin `Fließend`, ≥ `schalten_zeit`, Pin `Gesperrt`.
+- [x] `modell::test::weiche_fehler_setzt_richtung_zurück` (Unit).
+- [x] `modell::test::strom_status` (Unit).
+- [x] `modell::test::warten_auf_kontakt_trigger` (Unit): `Ausgelöst(level)` beantwortet Waiter nur bei passendem `trigger`; Kontakt-Task blockiert dabei nicht.
+- [x] `modell::test::abbrechen_während_weiche_schalten_gibt_pin_frei` (Unit): Plan-Task wird während `schalten_zeit` gedroppt, Pin endet `Gesperrt`.
+- [x] `modell::test::abgebrochene_befehle_werden_übersprungen` (Unit): geschlossene Antwort ⇒ Befehl wird nicht ausgeführt.
+- [x] `modell::test::entnehmen_wartet_auf_laufende_aktion` (Unit): `Entnehmen` wird nach in der Queue liegenden Befehlen bedient.
+- [x] `modell::test::plan_abbruch_bei_fehler_mit_index`, `plan_endlosschleife_abbrechen`, `plan_verschachtelt` (Unit).
+- [x] `modell::test::gerät_fifo_queue` (Unit): zwei Aktionen auf demselben Gerät laufen nacheinander (FIFO), verschiedene Geräte verschachtelt.
+- [x] `modell::test::gleis_entfernt_fehler` (Unit): Aktion auf entferntes Gleis ⇒ `GleisNichtGefunden`.
+- [x] `modell::test::steuerung_anpassen_wiederherstellen` (Unit): Reservieren schlägt fehl ⇒ alter Zustand wiederhergestellt.
+- [x] `modell::test::beenden_gibt_hardware_frei` (Unit): `ModellHandle` droppen beendet den Thread.
+- [x] `gleise::test::status_ereignis_aktualisiert_kopie` (Unit); `gleise::test::speichern_laden_roundtrip_mit_kopie` (Unit).
+- [x] `rg "Arc<Mutex|smol::lock|async_lock" zugkontrolle-gleis/src zugkontrolle-gleise/src` findet keine Vorkommen; `rg "aktualisieren::Steuerung|SteuerungMaps|async_ausführen!"` findet nichts.
+- [x] `cargo fmt --check` passes.
+- [ ] `cargo clippy --workspace --all-targets` and `cargo test --workspace` complete successfully (both commands timed out during workspace-wide checks; all library unit tests passed via `cargo test --workspace --lib`).
 
 **Manual Verification**:
 - [ ] Fahren-Modus: Geschwindigkeit, Umdrehen, Fahrtrichtung bedienen; Anzeige folgt dem Status, GUI bleibt bedienbar.

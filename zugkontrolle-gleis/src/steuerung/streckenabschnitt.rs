@@ -1,7 +1,8 @@
 //! Ein [`Streckenabschnitt`] regelt die Stromzufuhr.
 
-use serde::{Deserialize, Serialize};
 use std::fmt::{self, Display, Formatter};
+
+use serde::{Deserialize, Serialize};
 use zugkontrolle_anschluss::{
     Fehler, Lager, OutputAnschluss, OutputSerialisiert,
     de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},

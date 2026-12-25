@@ -1,10 +1,7 @@
 //! Kopierte Anzeigestände für Steuerungen im GUI.
 
-use zugkontrolle_anschluss::polarität::Fließend;
-
 use zugkontrolle_anschluss::level::Level;
-
-use crate::weiche;
+use zugkontrolle_anschluss::polarität::Fließend;
 
 use super::{
     geschwindigkeit::{
@@ -15,6 +12,7 @@ use super::{
     streckenabschnitt::StreckenabschnittSerialisiert,
     weiche::Name as WeicheName,
 };
+use crate::weiche;
 
 /// GUI-Kopie einer Geschwindigkeit samt Laufzeitstatus.
 #[derive(Debug, Clone, PartialEq, Eq)]
