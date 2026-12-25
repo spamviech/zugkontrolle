@@ -2,7 +2,6 @@
 
 use std::{
     collections::HashMap,
-    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };

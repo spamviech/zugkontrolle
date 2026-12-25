@@ -38,7 +38,7 @@ async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
     antwort: Antwort<Result<Status, String>>,
     registry: RegistryHandle,
     lager: Arc<RwLock<Lager>>,
-    executor: Rc<LocalExecutor<'static>>,
+    executor: Arc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) {
     let alt = registry
@@ -140,7 +140,7 @@ async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
     antwort: Antwort<Result<Status, String>>,
     registry: RegistryHandle,
     lager: Arc<RwLock<Lager>>,
-    executor: Rc<LocalExecutor<'static>>,
+    executor: Arc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) {
     let alt = registry
@@ -244,7 +244,7 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
     serialisiert: Option<KontaktSerialisiert>,
     registry: RegistryHandle,
     lager: Arc<RwLock<Lager>>,
-    executor: Rc<LocalExecutor<'static>>,
+    executor: Arc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) -> Result<Option<Status>, String> {
     let alt = registry
@@ -341,7 +341,7 @@ async fn weiche_steuerung_aktualisieren<Nachricht, T, R, A, Serialisiert>(
     serialisiert: Option<WeicheSerialisiert<T, Serialisiert>>,
     alt: Option<Sender<WeicheBefehl<R, Weiche<T, A>>>>,
     lager: Arc<RwLock<Lager>>,
-    executor: Rc<LocalExecutor<'static>>,
+    executor: Arc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) -> Result<
     Option<(Status, Sender<WeicheBefehl<R, Weiche<T, A>>>)>,
@@ -475,7 +475,7 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
     antwort: Antwort<LadenErgebnis>,
     registry: RegistryHandle,
     lager: Arc<RwLock<Lager>>,
-    executor: Rc<LocalExecutor<'static>>,
+    executor: Arc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) {
     hardware_entnehmen(&registry).await;
@@ -545,7 +545,7 @@ async fn gleis_steuerung_verarbeiten<Nachricht: From<Ereignis> + 'static>(
     antwort: Antwort<Result<Option<Status>, String>>,
     registry: RegistryHandle,
     lager: Arc<RwLock<Lager>>,
-    executor: Rc<LocalExecutor<'static>>,
+    executor: Arc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) {
     macro_rules! weiche_steuerung_verarbeiten {
@@ -655,7 +655,7 @@ pub(super) async fn modell_schleife<Nachricht: Send + 'static>(
     receiver: channel::Receiver<Befehl>,
     lager: Arc<RwLock<Lager>>,
     gui_sender: Sender<Nachricht>,
-    executor: Rc<LocalExecutor<'static>>,
+    executor: Arc<LocalExecutor<'static>>,
 ) where
     Nachricht: From<Ereignis>,
 {

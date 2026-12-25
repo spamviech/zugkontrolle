@@ -9,7 +9,6 @@ use std::{
     fmt::{Debug, Formatter},
     future::Future,
     pin::Pin,
-    rc::Rc,
     sync::Arc,
 };
 
@@ -353,7 +352,7 @@ impl Modell {
         let thread = std::thread::Builder::new()
             .name("modell-thread".to_owned())
             .spawn(move || {
-                let executor = Rc::new(LocalExecutor::new());
+                let executor = Arc::new(LocalExecutor::new());
                 smol::block_on(executor.run(modell_schleife(
                     receiver,
                     lager,
