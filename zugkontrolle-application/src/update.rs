@@ -2,8 +2,6 @@
 
 use std::{
     convert::identity,
-    fmt::Debug,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -14,7 +12,7 @@ use zugkontrolle_gleis::{
     id::{AnyDefinitionIdSteuerung, AnyId, AnyIdSteuerungSerialisiert},
     steuerung::{
         geschwindigkeit::{self, GeschwindigkeitSerialisiert},
-        plan::{Ausführen, Einstellungen},
+        plan::{AktionMitIds, Einstellungen},
         streckenabschnitt::{self, Streckenabschnitt},
     },
 };
@@ -56,37 +54,24 @@ impl Zugkontrolle {
         self.auswahl_zustand = auswahl_zustand;
     }
 
-    /// Führe eine Aktion aus.
-    pub fn aktion_ausführen<Aktion: Ausführen + Debug>(&mut self, mut aktion: Aktion)
-    where
-        <Aktion as Ausführen>::Fehler: Debug,
-    {
+    /// Sende eine Id-basierte Aktion an den Modell-Thread.
+    pub fn modell_aktion_ausführen(&mut self, aktion: AktionMitIds) {
         let einstellungen = Einstellungen::from(self.gleise.zugtyp());
-        if let Err(fehler) = aktion.ausführen(einstellungen) {
+        let id = zugkontrolle_modell::AusführungsId(self.sender_sequence());
+        let befehl = zugkontrolle_modell::Befehl::AktionAusführen { id, aktion, einstellungen };
+        if let Err(fehler) = self.modell.try_send(befehl) {
             self.aktualisiere_message_box(Some(MessageBox {
-                titel: format!("{aktion:?}"),
-                nachricht: format!("{fehler:?}"),
+                titel: "Aktion ausführen".to_owned(),
+                nachricht: format!("Modell-Thread nicht erreichbar: {fehler:?}"),
             }));
         }
     }
 
-    /// Führe eine Aktion asynchron aus, ohne auf das Ergebnis zu warten.
-    pub fn async_aktion_ausführen<Aktion: Ausführen + Debug + Send>(
-        &mut self,
-        mut aktion: Aktion,
-        aktualisieren: Option<Nachricht>,
-    ) {
-        let join_handle =
-            aktion.async_ausführen(Einstellungen::from(self.gleise.zugtyp()), self.sender.clone());
-        if let Some(aktualisieren) = aktualisieren {
-            let sender = self.sender.clone();
-            let _join_handle = thread::spawn(move || {
-                // Warte darauf, dass die Aktion beendet wurde
-                let _panic = join_handle.join();
-                // Initialisiere ein Update des Widgets.
-                let _ = sender.send(aktualisieren);
-            });
-        }
+    fn sender_sequence(&self) -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NÄCHSTE_ID: AtomicU64 = AtomicU64::new(1);
+        // wraps to 0 when the current value is u64::MAX
+        NÄCHSTE_ID.fetch_add(1, Ordering::Relaxed)
     }
 
     /// Wähle den aktuellen [`Streckenabschnitt`].
@@ -138,7 +123,7 @@ impl Zugkontrolle {
             return Task::none();
         }
         let titel = format!("Streckenabschnitt {} hinzufügen", name.0);
-        Task::perform(empfänger.recv(), move |antwort| match antwort {
+        Task::perform(async move { empfänger.recv().await }, move |antwort| match antwort {
             Ok(Ok(status)) => Nachricht::Modell(zugkontrolle_modell::Ereignis::Status(status)),
             Ok(Err(fehler)) => Nachricht::MessageBox(Some(MessageBox { titel, nachricht: fehler })),
             Err(fehler) => Nachricht::MessageBox(Some(MessageBox {
@@ -183,7 +168,7 @@ impl Zugkontrolle {
             });
         }
         let titel = format!("Streckenabschnitt {} entfernen", name.0);
-        Task::perform(empfänger.recv(), move |antwort| match antwort {
+        Task::perform(async move { empfänger.recv().await }, move |antwort| match antwort {
             Ok(Ok(())) => Nachricht::AsyncAktualisieren { gleise_neuzeichnen: true },
             Ok(Err(fehler)) => Nachricht::MessageBox(Some(MessageBox { titel, nachricht: fehler })),
             Err(fehler) => Nachricht::MessageBox(Some(MessageBox {
@@ -291,7 +276,7 @@ impl Zugkontrolle {
             }));
             return Task::none();
         }
-        Task::perform(empfänger.recv(), move |ergebnis| {
+        Task::perform(async move { empfänger.recv().await }, move |ergebnis| {
             let ergebnis = ergebnis
                 .map_err(|fehler| format!("Antwort des Modell-Threads fehlgeschlagen: {fehler:?}"))
                 .and_then(|ergebnis| ergebnis);
@@ -351,7 +336,7 @@ impl Zugkontrolle {
             return Task::none();
         }
         let titel = format!("Geschwindigkeit {} entfernen", name.0);
-        Task::perform(empfänger.recv(), move |antwort| match antwort {
+        Task::perform(async move { empfänger.recv().await }, move |antwort| match antwort {
             Ok(Ok(())) => Nachricht::AsyncAktualisieren { gleise_neuzeichnen: true },
             Ok(Err(fehler)) => Nachricht::MessageBox(Some(MessageBox { titel, nachricht: fehler })),
             Err(fehler) => Nachricht::MessageBox(Some(MessageBox {
@@ -394,7 +379,7 @@ impl Zugkontrolle {
             return Task::none();
         }
         let titel = format!("Geschwindigkeit {} hinzufügen", name.0);
-        Task::perform(empfänger.recv(), move |antwort| match antwort {
+        Task::perform(async move { empfänger.recv().await }, move |antwort| match antwort {
             Ok(Ok(status)) => Nachricht::Modell(zugkontrolle_modell::Ereignis::Status(status)),
             Ok(Err(fehler)) => Nachricht::MessageBox(Some(MessageBox { titel, nachricht: fehler })),
             Err(fehler) => Nachricht::MessageBox(Some(MessageBox {

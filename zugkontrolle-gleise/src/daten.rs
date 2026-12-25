@@ -606,12 +606,18 @@ impl Zustand {
     pub(crate) fn gleis_an_position(&self, canvas_pos: Vektor) -> Option<GleisAnPosition<'_>> {
         let (id_steuerung, position, winkel, streckenabschnitt_id) =
             self.gleise.gleis_an_position(&self.zugtyp, canvas_pos)?;
-        let streckenabschnitt = streckenabschnitt_id.and_then(|streckenabschnitt_name| {
+        let streckenabschnitt = streckenabschnitt_id.clone().and_then(|streckenabschnitt_name| {
             self.streckenabschnitte
                 .get(&streckenabschnitt_name)
                 .map(|(status, _geschwindigkeit_name)| status)
         });
-        Some(GleisAnPosition { id_steuerung, position, winkel, streckenabschnitt })
+        Some(GleisAnPosition {
+            id_steuerung,
+            position,
+            winkel,
+            streckenabschnitt_name: streckenabschnitt_id,
+            streckenabschnitt,
+        })
     }
 }
 
@@ -624,6 +630,8 @@ pub(crate) struct GleisAnPosition<'t> {
     pub position: Vektor,
     /// Winkel.
     pub winkel: Winkel,
+    /// Name des zugeordneten Streckenabschnitts.
+    pub streckenabschnitt_name: Option<streckenabschnitt::Name>,
     /// Streckenabschnitt.
     pub streckenabschnitt: Option<&'t StreckenabschnittStatus>,
 }

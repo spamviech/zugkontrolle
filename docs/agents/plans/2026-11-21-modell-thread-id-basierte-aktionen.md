@@ -239,10 +239,10 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
   - Separate Modell-Laufzeit in neues Workspace-Crate `zugkontrolle-modell` extrahiert; `zugkontrolle-gleis` besitzt keine Modell-Protocol-/Thread-Abhängigkeit.
   altes Gerät per `Entnehmen` zurückholen, `Lager` synchron nutzen (Reservieren + Wiederherstellen, `SteuerungAktualisierenFehler` nach `modell`), neuen Geräte-Task spawnen, Registry aktualisieren,
   Gleis entfernen (`Befehl::GleisSteuerung{None}`), `laden` zweistufig (siehe Migration Notes), `speichern` aus der Kopie; Antworten per `Task::perform`.
-- [ ] **F – Anwendung/Klicks** (nach C, D und E): `Zugkontrolle` hält `ModellHandle`; `aktion_ausführen`/`async_aktion_ausführen` und das `lager`-Feld entfallen; Klicks (`gleise/update.rs`) und Widget (`AktionGeschwindigkeit` mit `Name`)
+- [x] **F – Anwendung/Klicks** (nach C, D und E): `Zugkontrolle` hält `ModellHandle`; `aktion_ausführen`/`async_aktion_ausführen` und das `lager`-Feld entfallen; Klicks (`gleise/update.rs`) und Widget (`AktionGeschwindigkeit` mit `Name`)
   senden `Befehl::AktionAusführen` mit Ids; `src/main.rs` übergibt `Lager` an das Modell; `AsyncNachricht`/`Aktualisieren`-Pfad für Steuerungen entfernen
   (Kontakt-Level läuft über `Status`); `aktualisieren::Steuerung<T>` löschen, `MitSteuerung::steuerung_mut` ohne `sender`; handle-basierte `Aktion`/`Plan`/`Ausführen`/`async_ausführen!` und `Zustand::verknüpfe` löschen.
-- [ ] Docs (Modul-Docs `modell`, `plan`), `ChangeLog.md` aktualisieren.
+- [x] Docs (Modul-Docs `modell`, `plan`), `ChangeLog.md` aktualisieren.
 
 **Automated Verification** (Modell-Tests mit `smol::future::block_on`, Build ohne `raspi`):
 - [ ] `modell::test::umdrehen_mittelleiter_reihenfolge_und_status` (Unit): Geschwindigkeit 0 → Wartezeit ≥ `stopp_zeit` → Umdrehen an → ≥ `umdrehen_zeit` → aus; Status-Ereignisse in Reihenfolge.
@@ -283,10 +283,17 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
   - Update `weiche_task`, `modell_status`/`status_weiche`, tests, and any GUI lookup code.
 - [ ] Remove the TODO comment at `WeicheStatus.richtung` and replace remaining string-based
   direction comparisons in the status path.
+- [ ] Check for other uses of this pattern.
+- [ ] Remove the extra thread from Empfänger:
+    Implement Stream by storing the smol::channel::Receiver and polling recv() directly. Its receiver provides a proper Future, so it integrates with iced's
+ executor and requires no extra thread.
+    The remaining concern is that many code paths currently expose Sender<Nachricht> as std channels; these would need to use smol::channel::Sender consistently.
+    That is feasible, and it is the cleaner lock-free asynchronous bridge.
 - [ ] Add a unit test that verifies Weichen-status directions preserve the typed enum value
   without string conversion.
 - [ ] Run `cargo fmt --check`, `cargo clippy --workspace --all-targets`, and
   `cargo test --workspace` after the cleanup.
+- [ ] Fix remaining cargo and clippy warnings.
 
 ---
 

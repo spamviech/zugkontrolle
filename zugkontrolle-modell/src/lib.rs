@@ -1,4 +1,8 @@
 //! Besitz und Ausführung der Hardware über einen eigenen Modell-Thread.
+//!
+//! Der Modell-Thread besitzt die registrierten Geräte, führt Befehle als Geräte-Tasks aus und
+//! meldet Status- und Ausführungsereignisse an die GUI. Die GUI sendet [`Befehl`]e über
+//! [`ModellHandle`] und hält eine davon unabhängige Statuskopie.
 
 use std::{
     cell::RefCell,

@@ -5,7 +5,10 @@ use std::time::Instant;
 
 use zugkontrolle_gleis::{
     id::{AnyId, AnyIdSteuerung, AnyIdSteuerungSerialisiert},
-    steuerung::plan::{AktionStreckenabschnitt, AnyAktionSchalten},
+    steuerung::{
+        plan::{AktionStreckenabschnitt, AnyAktionSchalten, LaufzeitIds, PlanIds},
+        streckenabschnitt::Name as StreckenabschnittName,
+    },
 };
 use zugkontrolle_typen::{klick_quelle::KlickQuelle, vektor::Vektor, winkel::Winkel};
 
@@ -30,9 +33,15 @@ pub enum Nachricht {
     SetzeStreckenabschnitt(AnyId),
     /// Ein Gleis mit [`Streckenabschnitt`] ohne spezielle Aktion
     /// wurde im [`Fahren`](Modus::Fahren)-Modus angeklickt.
-    StreckenabschnittUmschalten(AktionStreckenabschnitt),
+    StreckenabschnittUmschalten(AktionStreckenabschnitt<StreckenabschnittName>),
     /// Ein [Weiche] wurde im [`Fahren`](Modus::Fahren)-Modus angeklickt.
-    WeicheSchalten(AnyAktionSchalten),
+    WeicheSchalten(
+        AnyAktionSchalten<
+            <LaufzeitIds as PlanIds>::GeradeWeiche,
+            <LaufzeitIds as PlanIds>::KurvenWeiche,
+            <LaufzeitIds as PlanIds>::DreiwegeWeiche,
+        >,
+    ),
     /// Die Anschlüsse für ein Gleis sollen angepasst werden.
     AnschlüsseAnpassen(AnyIdSteuerungSerialisiert),
     /// Eine GUI-Nachricht für Änderungen des Zustandes.

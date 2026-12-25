@@ -76,6 +76,7 @@ impl Zugkontrolle {
     pub(crate) fn view_impl(&self) -> Element<'_, Nachricht, Thema, Renderer> {
         let Zugkontrolle {
             gleise,
+            modell: _,
             scrollable_style,
             i2c_settings,
             streckenabschnitt_aktuell,

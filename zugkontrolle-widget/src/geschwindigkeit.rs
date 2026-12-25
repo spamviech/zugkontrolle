@@ -123,7 +123,7 @@ where
             LeiterSerialisiert::Mittelleiter(_) => LeiterVariante::Mittelleiter,
             LeiterSerialisiert::Zweileiter(_) => LeiterVariante::Zweileiter,
         } {
-            LeiterVariante::Mittelleiter => Box::new(|_none| {
+            LeiterVariante::Mittelleiter => Box::new(move |_none| {
                 Button::new(Text::new("Umdrehen"))
                     .on_press(AktionGeschwindigkeit::Umdrehen {
                         geschwindigkeit: geschwindigkeit_name.clone(),
@@ -163,7 +163,7 @@ impl<'t, Thema, R> From<Anzeige<'t, AktionGeschwindigkeit<Name>, Thema, R>>
 where
     R: 't + Renderer,
 {
-    fn from(anzeige: Anzeige<'t, AktionGeschwindigkeit, Thema, R>) -> Self {
+    fn from(anzeige: Anzeige<'t, AktionGeschwindigkeit<Name>, Thema, R>) -> Self {
         anzeige.element
     }
 }

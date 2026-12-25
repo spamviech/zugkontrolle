@@ -54,7 +54,7 @@ pub struct Zugkontrolle {
     gleise: Gleise<Nachricht>,
     /// Modell-Thread, der sämtliche Hardware-Geräte besitzt.
     modell: ModellHandle,
-    /// Noch verfügbare Anschlüsse.
+    /// Noch verfügbare Anschlüsse für den bestandskompatiblen Ladepfad.
     lager: Arc<RwLock<Lager>>,
     /// Der Stil für verwendete [`Scrollable-Widgets`](iced::widget::Scrollable).
     scrollable_style: style::sammlung::Sammlung,
@@ -296,10 +296,11 @@ impl Zugkontrolle {
             Nachricht::LadenAbgeschlossen { pfad, ergebnis } => {
                 self.laden_abgeschlossen(pfad, ergebnis);
             },
-            Nachricht::AktionGeschwindigkeit(aktion) => self.async_aktion_ausführen(
-                aktion,
-                Some(Nachricht::AsyncAktualisieren { gleise_neuzeichnen: false }),
-            ),
+            Nachricht::AktionGeschwindigkeit(aktion) => {
+                self.modell_aktion_ausführen(
+                    zugkontrolle_gleis::steuerung::plan::AktionEnum::Geschwindigkeit(aktion),
+                );
+            },
             Nachricht::HinzufügenGeschwindigkeit(name, geschwindigkeit_save) => {
                 command = self.geschwindigkeit_hinzufügen(name, geschwindigkeit_save);
             },
@@ -312,8 +313,16 @@ impl Zugkontrolle {
             Nachricht::GleisSteuerungAbgeschlossen { gleis, ergebnis } => {
                 self.gleis_steuerung_abgeschlossen(gleis, ergebnis);
             },
-            Nachricht::StreckenabschnittUmschalten(aktion) => self.aktion_ausführen(aktion),
-            Nachricht::WeicheSchalten(aktion) => self.async_aktion_ausführen(aktion, None),
+            Nachricht::StreckenabschnittUmschalten(aktion) => {
+                self.modell_aktion_ausführen(
+                    zugkontrolle_gleis::steuerung::plan::AktionEnum::Streckenabschnitt(aktion),
+                );
+            },
+            Nachricht::WeicheSchalten(aktion) => {
+                self.modell_aktion_ausführen(
+                    zugkontrolle_gleis::steuerung::plan::AktionEnum::Schalten(aktion),
+                );
+            },
             Nachricht::GleiseZustandAktualisieren(nachricht) => {
                 self.gleise_zustand_aktualisieren(nachricht);
             },

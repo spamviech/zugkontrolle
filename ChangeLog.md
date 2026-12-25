@@ -9,6 +9,8 @@
   - Im Speicherformat (v6) werden dafür die Gleis-Ids (`Repräsentation`) und Namen gespeichert.
   - Pläne mit unbekannten Referenzen werden beim Laden übersprungen (`LadenFehler::UnbekannteReferenz`).
   - Ältere Speicherformate werden beim Laden entsprechend konvertiert.
+- Hardware wird ausschließlich durch einen eigenen Modell-Thread über Id-basierte Befehle angesteuert.
+  - Die GUI führt nur eine Statuskopie und sendet Aktionen sowie Lebenszyklusbefehle an das Modell.
 
 ## 5.1.0
 

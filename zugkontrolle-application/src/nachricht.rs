@@ -15,7 +15,10 @@ use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::Aktualisieren,
         geschwindigkeit::{GeschwindigkeitSerialisiert, Name as GeschwindigkeitName},
-        plan::{AktionGeschwindigkeit, AktionStreckenabschnitt, AnyAktionSchalten, AsyncNachricht},
+        plan::{
+            AktionGeschwindigkeit, AktionStreckenabschnitt, AnyAktionSchalten, AsyncNachricht,
+            LaufzeitIds, PlanIds,
+        },
         streckenabschnitt::Name as StreckenabschnittName,
     },
     weiche::{
@@ -81,7 +84,7 @@ pub(crate) enum NachrichtClone {
     Skalieren(Skalar),
     /// Eine Aktion einer [Geschwindigkeit](crate::steuerung::geschwindigkeit::Geschwindigkeit)
     /// im [`Fahren`](Modus::Fahren)-Modus.
-    AktionGeschwindigkeit(AktionGeschwindigkeit),
+    AktionGeschwindigkeit(AktionGeschwindigkeit<GeschwindigkeitName>),
     /// Wechsle den aktuellen Modus.
     Modus(Modus),
     /// Ändere das aktuelle Anzeige-[`Thema`].
@@ -207,7 +210,7 @@ pub enum Nachricht {
     },
     /// Eine Aktion einer [Geschwindigkeit](crate::steuerung::geschwindigkeit::Geschwindigkeit) im
     /// [`Fahren`](Modus::Fahren)-Modus.
-    AktionGeschwindigkeit(AktionGeschwindigkeit),
+    AktionGeschwindigkeit(AktionGeschwindigkeit<GeschwindigkeitName>),
     /// Hinzufügen einer neuen
     /// [`Geschwindigkeit`](crate::steuerung::geschwindigkeit::Geschwindigkeit).
     HinzufügenGeschwindigkeit(GeschwindigkeitName, GeschwindigkeitSerialisiert),
@@ -224,9 +227,15 @@ pub enum Nachricht {
     },
     /// Ein Gleis mit [`Streckenabschnitt`](crate::steuerung::Streckenabschnitt) ohne spezielle
     /// Aktion wurde im [`Fahren`](Modus::Fahren)-Modus angeklickt.
-    StreckenabschnittUmschalten(AktionStreckenabschnitt),
+    StreckenabschnittUmschalten(AktionStreckenabschnitt<StreckenabschnittName>),
     /// Ein [Weiche](steuerung::Weiche) wurde im [`Fahren`](Modus::Fahren)-Modus angeklickt.
-    WeicheSchalten(AnyAktionSchalten),
+    WeicheSchalten(
+        AnyAktionSchalten<
+            <LaufzeitIds as PlanIds>::GeradeWeiche,
+            <LaufzeitIds as PlanIds>::KurvenWeiche,
+            <LaufzeitIds as PlanIds>::DreiwegeWeiche,
+        >,
+    ),
     /// Eine GUI-Nachricht für Änderungen des Zustandes des [`Gleise`](crate::gleise::Gleise)-Typs.
     ///
     /// Notwendig, weil die [`update`](iced::widget::canvas::Program::update)-Methode keinen `&mut
@@ -345,6 +354,12 @@ impl From<AsyncNachricht> for Nachricht {
     }
 }
 
+impl From<Aktualisieren> for Nachricht {
+    fn from(_value: Aktualisieren) -> Self {
+        Nachricht::AsyncAktualisieren { gleise_neuzeichnen: true }
+    }
+}
+
 impl From<streckenabschnitt::AnzeigeNachricht> for Nachricht {
     fn from(nachricht: streckenabschnitt::AnzeigeNachricht) -> Self {
         match nachricht {
@@ -355,12 +370,6 @@ impl From<streckenabschnitt::AnzeigeNachricht> for Nachricht {
                 Nachricht::AuswahlFenster(Some(AuswahlZustand::Streckenabschnitt(None)))
             },
         }
-    }
-}
-
-impl From<Aktualisieren> for Nachricht {
-    fn from(_value: Aktualisieren) -> Self {
-        Nachricht::AsyncAktualisieren { gleise_neuzeichnen: true }
     }
 }
 

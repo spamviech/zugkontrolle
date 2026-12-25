@@ -1,8 +1,9 @@
 //! Eine Sammlung an Aktionen, die in vorgegebener Reihenfolge ausgeführt werden können.
 //!
 //! Gespeicherte Pläne ([`PlanSerialisiert`]) und Pläne im Zustand ([`PlanMitIds`]) verweisen
-//! nur über Ids/Namen auf Steuerungen. Zum Ausführen werden die Verweise
-//! in die entsprechenden Steuerungen aufgelöst (siehe [`Übersetzen`], [`HandleIds`]).
+//! nur über serialisierte oder Laufzeit-Ids sowie Namen auf Steuerungen. Die Ausführung erfolgt
+//! über das Modell-Thread-Protokoll; die alten handle-basierten Ausführungs- und
+//! Aktualisierungspfade werden nicht mehr verwendet.
 
 use std::{
     convert::Infallible,

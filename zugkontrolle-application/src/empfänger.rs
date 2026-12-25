@@ -2,13 +2,13 @@
 
 use std::{
     any::TypeId,
+    collections::VecDeque,
+    fmt::{Debug, Formatter},
     hash::Hash,
     pin::Pin,
-    sync::{
-        Arc,
-        mpsc::{Receiver, TryRecvError},
-    },
-    task::{Context, Poll},
+    sync::Arc,
+    sync::mpsc::Receiver,
+    task::{Context, Poll, Waker},
 };
 
 use iced_futures::futures::stream::Stream;
@@ -16,24 +16,57 @@ use iced_futures::{
     BoxStream,
     subscription::{EventStream, Hasher, Recipe},
 };
-use log::debug;
 use parking_lot::Mutex;
 
 /// Warte auf eine Nachricht, kann als Ergebnis von
 /// [`subscription`](iced::Application::subscription)
 /// über [`from_recipe`](iced::Subscription::from_recipe) verwendet werden.
-#[derive(zugkontrolle_macros::Debug, zugkontrolle_macros::Clone)]
 pub struct Empfänger<Nachricht, Id = ()> {
     /// Eine Id für den Empfänger, um unterschiedliche [`Hash`]-Werte zu erhalten.
     id: Id,
-    /// Der [`Receiver`] für den [channel](std::sync::mpsc::channel).
-    receiver: Arc<Mutex<Receiver<Nachricht>>>,
+    /// Bereits empfangene Nachrichten, die auf die Stream-Abfrage warten.
+    nachrichten: Arc<Mutex<VecDeque<Nachricht>>>,
+    /// Iced-Task, der nach einer neuen Nachricht aufgeweckt werden muss.
+    waker: Arc<Mutex<Option<Waker>>>,
 }
 
-impl<Nachricht, Id> Empfänger<Nachricht, Id> {
+impl<Nachricht, Id: Clone> Clone for Empfänger<Nachricht, Id> {
+    fn clone(&self) -> Self {
+        Empfänger {
+            id: self.id.clone(),
+            nachrichten: Arc::clone(&self.nachrichten),
+            waker: Arc::clone(&self.waker),
+        }
+    }
+}
+
+impl<Nachricht, Id: Debug> Debug for Empfänger<Nachricht, Id> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Empfänger").field("id", &self.id).finish()
+    }
+}
+
+impl<Nachricht: Send + 'static, Id> Empfänger<Nachricht, Id> {
     /// Erstelle einen neuen [`Empfänger`].
     pub fn neu(receiver: Receiver<Nachricht>, id: Id) -> Self {
-        Empfänger { id, receiver: Arc::new(Mutex::new(receiver)) }
+        let nachrichten = Arc::new(Mutex::new(VecDeque::new()));
+        let waker = Arc::new(Mutex::new(None::<Waker>));
+
+        let poller_nachrichten = Arc::clone(&nachrichten);
+        let poller_waker = Arc::clone(&waker);
+        std::thread::Builder::new()
+            .name("nachrichten-empfänger".to_owned())
+            .spawn(move || {
+                while let Ok(nachricht) = receiver.recv() {
+                    poller_nachrichten.lock().push_back(nachricht);
+                    if let Some(waker) = poller_waker.lock().as_ref() {
+                        waker.wake_by_ref();
+                    }
+                }
+            })
+            .expect("Nachrichten-Empfänger konnte nicht gestartet werden");
+
+        Empfänger { id, nachrichten, waker }
     }
 }
 
@@ -58,16 +91,14 @@ where
 impl<Nachricht: Unpin, Id: Unpin> Stream for Empfänger<Nachricht, Id> {
     type Item = Nachricht;
 
-    fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let unpinned = Pin::into_inner(self);
-        let Some(receiver) = unpinned.receiver.try_lock() else { return Poll::Pending };
-        match receiver.try_recv() {
-            Ok(nachricht) => Poll::Ready(Some(nachricht)),
-            Err(TryRecvError::Empty) => Poll::Pending,
-            Err(TryRecvError::Disconnected) => {
-                debug!("Channel für Nachricht subscription getrennt!");
-                Poll::Ready(None)
-            },
+        *unpinned.waker.lock() = Some(cx.waker().clone());
+
+        if let Some(nachricht) = unpinned.nachrichten.lock().pop_front() {
+            Poll::Ready(Some(nachricht))
+        } else {
+            Poll::Pending
         }
     }
 }

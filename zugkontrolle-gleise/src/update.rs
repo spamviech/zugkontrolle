@@ -1,9 +1,6 @@
 //! [update](iced::widget::canvas::Program::update)-Methode für [`Gleise`].
 
-use std::{
-    sync::mpsc::Sender,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use either::Either;
 use iced::{
@@ -20,8 +17,7 @@ use nonempty::{NonEmpty, nonempty};
 use zugkontrolle_gleis::{
     id::AnyIdSteuerung,
     steuerung::{
-        aktualisieren::{Aktualisieren, Steuerung},
-        plan::{AktionSchalten, AktionStreckenabschnitt, AnyAktionSchalten},
+        plan::{AktionSchalten, AnyAktionSchalten, GeradeWeicheId},
         status::StreckenabschnittStatus,
     },
     weiche,
@@ -74,33 +70,111 @@ fn aktion_bauen(
 }
 
 /// Aktion für ein im Modus "Fahren" angeklicktes Gleis.
-fn aktion_fahren<AktualisierenNachricht>(
-    _gleis_steuerung: AnyIdSteuerung,
-    _streckenabschnitt: Option<&StreckenabschnittStatus>,
-    _sender: Sender<AktualisierenNachricht>,
-) -> Option<Nachricht>
-where
-    AktualisierenNachricht: 'static + From<Aktualisieren> + Send,
-{
-    // Temporärer F-Bridge-Zustand: Klick-Aktionen werden in der Modell-Thread-Phase
-    // über Id-basierte Befehle umgesetzt. Diese live-handle-basierte Schaltlogik
-    // existiert in der Zwischenphase absichtlich nicht.
-    None
+fn aktion_fahren(
+    gleis_steuerung: AnyIdSteuerung,
+    streckenabschnitt_name: Option<zugkontrolle_gleis::steuerung::streckenabschnitt::Name>,
+    streckenabschnitt: Option<&StreckenabschnittStatus>,
+) -> Option<Nachricht> {
+    use zugkontrolle_gleis::id::AnyIdSteuerung::{
+        DreiwegeWeiche, Gerade, Kreuzung, Kurve, KurvenWeiche, SKurvenWeiche, Weiche,
+    };
+    match gleis_steuerung {
+        Gerade(_id, _steuerung) => {
+            let name = streckenabschnitt_name?;
+            let status = streckenabschnitt?;
+            let fließend =
+                if status.fließend == zugkontrolle_anschluss::polarität::Fließend::Fließend {
+                    zugkontrolle_anschluss::polarität::Fließend::Gesperrt
+                } else {
+                    zugkontrolle_anschluss::polarität::Fließend::Fließend
+                };
+            Some(Nachricht::StreckenabschnittUmschalten(
+                zugkontrolle_gleis::steuerung::plan::AktionStreckenabschnitt::Strom {
+                    streckenabschnitt: name,
+                    fließend,
+                },
+            ))
+        },
+        Kurve(_id, _steuerung) => {
+            let name = streckenabschnitt_name?;
+            let status = streckenabschnitt?;
+            let fließend =
+                if status.fließend == zugkontrolle_anschluss::polarität::Fließend::Fließend {
+                    zugkontrolle_anschluss::polarität::Fließend::Gesperrt
+                } else {
+                    zugkontrolle_anschluss::polarität::Fließend::Fließend
+                };
+            Some(Nachricht::StreckenabschnittUmschalten(
+                zugkontrolle_gleis::steuerung::plan::AktionStreckenabschnitt::Strom {
+                    streckenabschnitt: name,
+                    fließend,
+                },
+            ))
+        },
+        Weiche(id, steuerung) => {
+            let richtung = match steuerung.as_ref().map(|weiche| weiche.richtung) {
+                Some(weiche::gerade::Richtung::Gerade) => weiche::gerade::Richtung::Kurve,
+                _ => weiche::gerade::Richtung::Gerade,
+            };
+            Some(Nachricht::WeicheSchalten(AnyAktionSchalten::SchalteGerade(AktionSchalten {
+                weiche: GeradeWeicheId::Weiche(id),
+                richtung,
+            })))
+        },
+        SKurvenWeiche(id, steuerung) => {
+            let richtung = match steuerung.as_ref().map(|weiche| weiche.richtung) {
+                Some(weiche::gerade::Richtung::Gerade) => weiche::gerade::Richtung::Kurve,
+                _ => weiche::gerade::Richtung::Gerade,
+            };
+            Some(Nachricht::WeicheSchalten(AnyAktionSchalten::SchalteGerade(AktionSchalten {
+                weiche: GeradeWeicheId::SKurvenWeiche(id),
+                richtung,
+            })))
+        },
+        Kreuzung(id, steuerung) => {
+            let richtung = match steuerung.as_ref().map(|weiche| weiche.richtung) {
+                Some(weiche::gerade::Richtung::Gerade) => weiche::gerade::Richtung::Kurve,
+                _ => weiche::gerade::Richtung::Gerade,
+            };
+            Some(Nachricht::WeicheSchalten(AnyAktionSchalten::SchalteGerade(AktionSchalten {
+                weiche: GeradeWeicheId::Kreuzung(id),
+                richtung,
+            })))
+        },
+        KurvenWeiche(id, steuerung) => {
+            let richtung = match steuerung.as_ref().map(|weiche| weiche.richtung) {
+                Some(weiche::kurve::Richtung::Innen) => weiche::kurve::Richtung::Außen,
+                _ => weiche::kurve::Richtung::Innen,
+            };
+            Some(Nachricht::WeicheSchalten(AnyAktionSchalten::SchalteKurve(AktionSchalten {
+                weiche: id,
+                richtung,
+            })))
+        },
+        DreiwegeWeiche(id, steuerung) => {
+            let richtung = match steuerung.as_ref().map(|weiche| weiche.richtung.aktuelle_richtung)
+            {
+                Some(weiche::dreiwege::Richtung::Gerade) => weiche::dreiwege::Richtung::Links,
+                Some(weiche::dreiwege::Richtung::Links) => weiche::dreiwege::Richtung::Rechts,
+                _ => weiche::dreiwege::Richtung::Gerade,
+            };
+            Some(Nachricht::WeicheSchalten(AnyAktionSchalten::SchalteDreiwege(AktionSchalten {
+                weiche: id,
+                richtung,
+            })))
+        },
+    }
 }
 
 /// Führe die Aktion für das Gleis an der Position des `cursor_oder_finger` aus.
-fn aktion_gleis_an_position<AktualisierenNachricht>(
+fn aktion_gleis_an_position(
     bounds: Rectangle,
     cursor_or_finger: Either<Cursor, (Finger, Point)>,
     modus: &ModusDaten,
     zustand: &Zustand,
     pivot: &Position,
     skalieren: Skalar,
-    sender: &Sender<AktualisierenNachricht>,
-) -> (EventStatus, Vec<Nachricht>)
-where
-    AktualisierenNachricht: 'static + From<Aktualisieren> + Send,
-{
+) -> (EventStatus, Vec<Nachricht>) {
     let mut nachrichten = Vec::new();
     let mut status = EventStatus::Ignored;
     let (cursor, aktueller_klick) = match cursor_or_finger {
@@ -124,6 +198,7 @@ where
                     id_steuerung,
                     position: halte_position,
                     winkel,
+                    streckenabschnitt_name: _,
                     streckenabschnitt: _,
                 }) = gleis_an_position
                 {
@@ -144,10 +219,12 @@ where
                     id_steuerung,
                     position: _,
                     winkel: _,
+                    streckenabschnitt_name,
                     streckenabschnitt,
                 }) = gleis_an_position
                 {
-                    let nachricht = aktion_fahren(id_steuerung, streckenabschnitt, sender.clone());
+                    let nachricht =
+                        aktion_fahren(id_steuerung, streckenabschnitt_name, streckenabschnitt);
 
                     if let Some(nachricht) = nachricht {
                         nachrichten.push(nachricht);
@@ -168,28 +245,19 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
         bounds: Rectangle,
         event_status: &mut EventStatus,
         messages: &mut NonEmpty<Nachricht>,
-    ) where
-        AktualisierenNachricht: 'static + From<Aktualisieren> + Send,
-    {
+    ) {
         let Gleise {
             zustand,
             pivot,
             skalieren,
             modus,
-            sender,
+            sender: _,
             canvas: _,
             letzte_maus_position: _,
             letzte_canvas_größe: _,
         } = self;
-        let (status, nachrichten) = aktion_gleis_an_position(
-            bounds,
-            cursor_oder_finger,
-            modus,
-            zustand,
-            pivot,
-            *skalieren,
-            sender,
-        );
+        let (status, nachrichten) =
+            aktion_gleis_an_position(bounds, cursor_oder_finger, modus, zustand, pivot, *skalieren);
         *event_status = status;
         messages.extend(nachrichten);
     }
@@ -277,7 +345,6 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
         cursor: Cursor,
     ) -> Option<Action<NonEmpty<Nachricht>>>
     where
-        AktualisierenNachricht: 'static + From<Aktualisieren> + Send,
         Gleise<AktualisierenNachricht>: Program<NonEmpty<Nachricht>, Thema, Renderer>,
     {
         let mut event_status = EventStatus::Ignored;
