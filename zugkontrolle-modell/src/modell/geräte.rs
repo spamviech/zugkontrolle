@@ -279,7 +279,7 @@ pub(super) fn starte_geschwindigkeit_task<Nachricht: From<Ereignis> + 'static>(
     name: GeschwindigkeitName,
     gerät: Geschwindigkeit,
     gui_sender: Sender<Nachricht>,
-) -> channel::Sender<GeschwindigkeitBefehl> {
+) -> Sender<GeschwindigkeitBefehl> {
     let (sender, empfänger) = channel::unbounded();
     executor.spawn(geschwindigkeit_task(name, gerät, empfänger, gui_sender)).detach();
     sender
@@ -291,7 +291,7 @@ pub(super) fn starte_streckenabschnitt_task<Nachricht: From<Ereignis> + 'static>
     name: StreckenabschnittName,
     gerät: Streckenabschnitt,
     gui_sender: Sender<Nachricht>,
-) -> channel::Sender<StreckenabschnittBefehl> {
+) -> Sender<StreckenabschnittBefehl> {
     let (sender, empfänger) = channel::unbounded();
     executor.spawn(streckenabschnitt_task(name, gerät, empfänger, gui_sender)).detach();
     sender
@@ -303,7 +303,7 @@ pub(super) fn starte_weiche_task<Nachricht, T, R, A>(
     name: WeicheName,
     gerät: Weiche<T, A>,
     gui_sender: Sender<Nachricht>,
-) -> channel::Sender<WeicheBefehl<R, Weiche<T, A>>>
+) -> Sender<WeicheBefehl<R, Weiche<T, A>>>
 where
     Nachricht: From<Ereignis> + 'static,
     T: WeichenSteuerung<R> + Clone + Debug + 'static,

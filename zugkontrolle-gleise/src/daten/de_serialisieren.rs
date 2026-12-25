@@ -28,14 +28,14 @@ use zugkontrolle_gleis::{
     kreuzung::Kreuzung,
     kurve::Kurve,
     steuerung::{
-        aktualisieren::{Aktualisieren, MitSteuerung, SomeAktualisierenSender},
+        aktualisieren::{Aktualisieren, MitSteuerung},
         geschwindigkeit::{
-            self, Geschwindigkeit, LeiterVariante, Mittelleiter, MittelleiterSerialisiert,
+            self, LeiterVariante, Mittelleiter, MittelleiterSerialisiert,
             Zweileiter, ZweileiterSerialisiert,
         },
         plan::{self, IdsSerialisieren, LaufzeitIds, SerialisiertIds, Übersetzen},
         status::{GeschwindigkeitStatus, StreckenabschnittStatus},
-        streckenabschnitt::{self, Streckenabschnitt},
+        streckenabschnitt::{self},
     },
     weiche::{
         dreiwege::DreiwegeWeiche, gerade::Weiche, kurve::KurvenWeiche, s_kurve::SKurvenWeiche,
@@ -343,7 +343,7 @@ impl GleiseDatenSerialisiert {
         anschlüsse: Anschlüsse,
         bekannte_ids: &mut IdMaps,
         laden_fehler: &mut Vec<LadenFehler>,
-        sender: &Sender<Nachricht>,
+        _sender: &Sender<Nachricht>,
     ) -> (GleiseDaten, Anschlüsse)
     where
         Nachricht: 'static + From<Aktualisieren> + Send,
@@ -747,7 +747,7 @@ impl ZustandSerialisiert {
             .map(|(name, serialisiert)| {
                 (
                     name,
-                    zugkontrolle_gleis::steuerung::status::GeschwindigkeitStatus::neu(
+                    GeschwindigkeitStatus::neu(
                         serialisiert,
                         0,
                         None,
@@ -761,7 +761,7 @@ impl ZustandSerialisiert {
                 (
                     name,
                     (
-                        zugkontrolle_gleis::steuerung::status::StreckenabschnittStatus::neu(
+                        StreckenabschnittStatus::neu(
                             serialisiert,
                             zugkontrolle_anschluss::polarität::Fließend::Gesperrt,
                         ),

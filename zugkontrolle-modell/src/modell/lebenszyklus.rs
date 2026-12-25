@@ -16,7 +16,7 @@ fn starte_ausführung<Nachricht, Z>(
     tasks: Rc<RefCell<HashMap<AusführungsId, smol::Task<()>>>>,
     id: AusführungsId,
     gui_sender: Sender<Nachricht>,
-    fertig_sender: channel::Sender<AusführungsId>,
+    fertig_sender: Sender<AusführungsId>,
     ausführung: Z,
 ) where
     Nachricht: From<Ereignis> + 'static,
@@ -273,13 +273,13 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
 
 async fn weiche_steuerung_aktualisieren<Nachricht, T, R, A, Serialisiert>(
     serialisiert: Option<WeicheSerialisiert<T, Serialisiert>>,
-    alt: Option<channel::Sender<WeicheBefehl<R, Weiche<T, A>>>>,
+    alt: Option<Sender<WeicheBefehl<R, Weiche<T, A>>>>,
     lager: Arc<RwLock<Lager>>,
     executor: Rc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) -> Result<
-    Option<(Status, channel::Sender<WeicheBefehl<R, Weiche<T, A>>>)>,
-    (String, Option<channel::Sender<WeicheBefehl<R, Weiche<T, A>>>>),
+    Option<(Status, Sender<WeicheBefehl<R, Weiche<T, A>>>)>,
+    (String, Option<Sender<WeicheBefehl<R, Weiche<T, A>>>>),
 >
 where
     Nachricht: From<Ereignis> + 'static,

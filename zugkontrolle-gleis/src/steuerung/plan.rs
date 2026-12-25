@@ -14,7 +14,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use zugkontrolle_anschluss::{OutputAnschluss, polarität::Fließend};
+use zugkontrolle_anschluss::polarität::Fließend;
 use zugkontrolle_id::{GleisId, Repräsentation};
 use zugkontrolle_typen::nachschlagen::Nachschlagen;
 use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
@@ -24,7 +24,6 @@ use crate::{
     kreuzung::Kreuzung,
     kurve::Kurve,
     steuerung::{
-        self,
         aktualisieren::Steuerung,
         geschwindigkeit::{self, Fahrtrichtung, Geschwindigkeit},
         kontakt::Kontakt,
@@ -182,7 +181,6 @@ macro_rules! async_ausführen {
         })
     }}
 }
-pub(crate) use async_ausführen;
 
 /// Implementiere ausführen, unter der Annahme, dass der Typ eine `ausführen`-Methode ohne weitere
 /// Argumente implementiert.

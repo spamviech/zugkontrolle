@@ -2,7 +2,7 @@
 
 use std::{
     any::TypeId,
-    fmt::{Debug, Formatter},
+    fmt::{self, Debug, Formatter},
     hash::Hash,
     pin::Pin,
     task::{Context, Poll},
@@ -35,8 +35,12 @@ impl<Nachricht, Id: Clone> Clone for Empfänger<Nachricht, Id> {
 }
 
 impl<Nachricht, Id: Debug> Debug for Empfänger<Nachricht, Id> {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("Empfänger").field("id", &self.id).finish()
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Empfänger")
+            .field("id", &self.id)
+            .field("receiver", &self.receiver)
+            .finish()
     }
 }
 

@@ -22,7 +22,7 @@ use zugkontrolle_typen::{
 
 use crate::{
     gerade, kurve,
-    steuerung::weiche::{MitRichtung, Steuerung, Weiche, WeicheSerialisiert},
+    steuerung::weiche::{MitRichtung, Steuerung, WeicheSerialisiert},
 };
 
 /// Die GUI-Kopie einer [`DreiwegeWeiche`].

@@ -18,10 +18,9 @@ use zugkontrolle_argumente::ModusArgument;
 use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::Aktualisieren,
-        geschwindigkeit::{self, Geschwindigkeit},
-        plan::{self, Plan},
+        geschwindigkeit::{self},
         status::{GeschwindigkeitStatus, StreckenabschnittStatus},
-        streckenabschnitt::{self, Streckenabschnitt},
+        streckenabschnitt::{self},
     },
     zugtyp::Zugtyp,
 };
@@ -37,7 +36,7 @@ use zugkontrolle_typen::{
 
 use crate::{
     daten::{
-        GeschwindigkeitEntferntFehler, StreckenabschnittEntferntFehler, VerknüpfenFehler, Zustand,
+        GeschwindigkeitEntferntFehler, StreckenabschnittEntferntFehler, Zustand,
     },
     nachricht::{Gehalten, Nachricht},
     util::berechne_canvas_position,

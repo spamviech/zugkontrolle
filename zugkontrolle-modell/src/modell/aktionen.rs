@@ -4,7 +4,7 @@ use super::*;
 
 /// Sende einen Geräte-Befehl und warte auf seine Antwort.
 async fn befehl_senden<T>(
-    sender: &channel::Sender<T>,
+    sender: &Sender<T>,
     erzeuge_befehl: impl FnOnce(Antwort<Result<(), String>>) -> T,
 ) -> Result<(), AktionsFehler> {
     let (empfänger, antwort) = Antwort::neu();

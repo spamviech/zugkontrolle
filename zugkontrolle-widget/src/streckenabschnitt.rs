@@ -23,7 +23,7 @@ use iced_widget::{
     text_input::{self, TextInput},
 };
 use zugkontrolle_anschluss::{
-    OutputSerialisiert, de_serialisieren::Serialisiere as _, polarität::Polarität,
+    OutputSerialisiert, polarität::Polarität,
 };
 use zugkontrolle_argumente::I2cSettings;
 use zugkontrolle_gleis::steuerung::{

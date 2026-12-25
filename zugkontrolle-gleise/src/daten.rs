@@ -15,7 +15,7 @@ use iced::{
     },
 };
 use log::error;
-use nonempty::{NonEmpty, nonempty};
+use nonempty::nonempty;
 use rstar::{
     RTree, RTreeObject as _,
     primitives::{GeomWithData, Rectangle},
@@ -35,14 +35,13 @@ use zugkontrolle_gleis::{
     kreuzung::Kreuzung,
     kurve::Kurve,
     steuerung::{
-        aktualisieren::{Aktualisieren, MitSteuerung, SomeAktualisierenSender, Steuerung},
-        geschwindigkeit::{self, Geschwindigkeit},
-        kontakt::Kontakt,
+        aktualisieren::MitSteuerung,
+        geschwindigkeit::{self},
         plan::{
-            self, GeradeWeicheId, HandleIds, KontaktId, LaufzeitIds, Plan, PlanMitIds, Übersetzen,
+            self, PlanMitIds, Übersetzen,
         },
         status::{GeschwindigkeitStatus, KontaktStatus, StreckenabschnittStatus, WeicheStatus},
-        streckenabschnitt::{self, Streckenabschnitt},
+        streckenabschnitt::{self},
     },
     weiche::{
         dreiwege::DreiwegeWeiche, gerade::Weiche, kurve::KurvenWeiche, s_kurve::SKurvenWeiche,
@@ -130,7 +129,7 @@ where
 
     fn reserviere(
         self,
-        lager: &mut Lager,
+        _lager: &mut Lager,
         anschlüsse: Anschlüsse,
         _move_arg: Self::MoveArg,
         ref_arg: &Self::RefArg,
@@ -252,7 +251,7 @@ impl Zustand {
         &mut self,
         name: &geschwindigkeit::Name,
         wert: u8,
-        fahrtrichtung: Option<zugkontrolle_gleis::steuerung::geschwindigkeit::Fahrtrichtung>,
+        fahrtrichtung: Option<geschwindigkeit::Fahrtrichtung>,
     ) {
         if let Some(kopie) = self.geschwindigkeiten.get_mut(name) {
             kopie.wert = wert;

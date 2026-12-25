@@ -59,13 +59,13 @@ use lebenszyklus::modell_schleife;
 #[path = "modell/geräte.rs"]
 mod geräte;
 use geräte::{
-    kontakt_task, starte_geschwindigkeit_task, starte_kontakt_task, starte_streckenabschnitt_task,
+    starte_geschwindigkeit_task, starte_kontakt_task, starte_streckenabschnitt_task,
     starte_weiche_task,
 };
 
 /// Antwort auf einen [`Befehl`] oder Geräte-Befehl.
 pub struct Antwort<T> {
-    sender: channel::Sender<T>,
+    sender: Sender<T>,
 }
 
 impl<T> Antwort<T> {
@@ -259,11 +259,11 @@ pub enum KontaktBefehl {
 #[derive(Debug)]
 enum WeicheSender {
     Gerade(
-        channel::Sender<WeicheBefehl<zugkontrolle_gleis::weiche::gerade::Richtung, GeradeWeiche>>,
+        Sender<WeicheBefehl<zugkontrolle_gleis::weiche::gerade::Richtung, GeradeWeiche>>,
     ),
-    Kurve(channel::Sender<WeicheBefehl<zugkontrolle_gleis::weiche::kurve::Richtung, KurvenWeiche>>),
+    Kurve(Sender<WeicheBefehl<zugkontrolle_gleis::weiche::kurve::Richtung, KurvenWeiche>>),
     Dreiwege(
-        channel::Sender<
+        Sender<
             WeicheBefehl<zugkontrolle_gleis::weiche::dreiwege::Richtung, DreiwegeWeiche>,
         >,
     ),
@@ -271,15 +271,15 @@ enum WeicheSender {
 
 #[derive(Debug, Default)]
 struct Registry {
-    geschwindigkeiten: HashMap<GeschwindigkeitName, channel::Sender<GeschwindigkeitBefehl>>,
-    streckenabschnitte: HashMap<StreckenabschnittName, channel::Sender<StreckenabschnittBefehl>>,
+    geschwindigkeiten: HashMap<GeschwindigkeitName, Sender<GeschwindigkeitBefehl>>,
+    streckenabschnitte: HashMap<StreckenabschnittName, Sender<StreckenabschnittBefehl>>,
     weichen: HashMap<AnyId, WeicheSender>,
-    kontakte: HashMap<AnyId, channel::Sender<KontaktBefehl>>,
+    kontakte: HashMap<AnyId, Sender<KontaktBefehl>>,
 }
 
 /// Verbindung zur laufenden Modell-Thread-Schleife.
 pub struct ModellHandle {
-    sender: channel::Sender<Befehl>,
+    sender: Sender<Befehl>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
