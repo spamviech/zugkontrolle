@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use crate::*;
+
 use zugkontrolle_anschluss::trigger::Trigger;
 use zugkontrolle_gleis::steuerung::{
     geschwindigkeit::{LeiterSerialisiert, MittelleiterSerialisiert},
@@ -35,7 +37,7 @@ fn geschwindigkeit_und_streckenabschnitt_hinzufügen_und_entfernen() {
         .expect("Geschwindigkeit-Hinzufügen gesendet");
     assert!(matches!(
         smol::block_on(empfänger.recv()).expect("Geschwindigkeit-Hinzufügen Antwort"),
-        Ok(Status::Geschwindigkeit { name, wert: 0, .. }) if name == geschwindigkeit_name
+        Ok(Status::Geschwindigkeit { name, wert: 0, fahrtrichtung: _ }) if name == geschwindigkeit_name
     ));
 
     let streckenabschnitt_name = StreckenabschnittName("Modell-Streckenabschnitt".to_owned());
@@ -64,13 +66,13 @@ fn geschwindigkeit_und_streckenabschnitt_hinzufügen_und_entfernen() {
     modell
         .try_send(Befehl::StreckenabschnittEntfernen { name: streckenabschnitt_name, antwort })
         .expect("Streckenabschnitt-Entfernen gesendet");
-    assert!(smol::block_on(empfänger.recv()).expect("Streckenabschnitt-Entfernen Antwort").is_ok());
+    smol::block_on(empfänger.recv()).expect("Streckenabschnitt-Entfernen Antwort").unwrap();
 
     let (empfänger, antwort) = Antwort::neu();
     modell
         .try_send(Befehl::GeschwindigkeitEntfernen { name: geschwindigkeit_name, antwort })
         .expect("Geschwindigkeit-Entfernen gesendet");
-    assert!(smol::block_on(empfänger.recv()).expect("Geschwindigkeit-Entfernen Antwort").is_ok());
+    smol::block_on(empfänger.recv()).expect("Geschwindigkeit-Entfernen Antwort").unwrap();
     let _pin_wieder_frei =
         lager.write().reserviere_pin(7).expect("Streckenabschnitt-Pin freigegeben");
 }
@@ -98,7 +100,7 @@ fn laden_ersetzt_hardware_und_gibt_alte_anschlüsse_frei() {
     let (empfänger, antwort) = Antwort::<LadenErgebnis>::neu();
     modell.try_send(Befehl::Laden { daten, antwort }).expect("Laden gesendet");
     let geladen = smol::block_on(empfänger.recv()).expect("Laden Antwort");
-    assert!(geladen.fehler.is_empty());
+    assert_eq!(geladen.fehler, [] as [String; 0]);
     assert!(matches!(
         geladen.status.as_slice(),
         [Status::Streckenabschnitt { name, fließend: false }] if name.0 == "Geladen"
@@ -109,8 +111,8 @@ fn laden_ersetzt_hardware_und_gibt_alte_anschlüsse_frei() {
         .try_send(Befehl::Laden { daten: LadenDaten::default(), antwort })
         .expect("Leeren Zustand laden");
     let geleert = smol::block_on(empfänger.recv()).expect("Leeren Antwort");
-    assert!(geleert.fehler.is_empty());
-    assert!(geleert.status.is_empty());
+    assert_eq!(geleert.fehler, [] as [String; 0]);
+    assert_eq!(geleert.status, [] as [Status; 0]);
     let _pin_frei = lager.write().reserviere_pin(8).expect("Alter Anschluss wurde freigegeben");
 }
 
@@ -204,7 +206,7 @@ fn weichensteuerung_wird_bei_reservierungsfehler_wiederhergestellt() {
             antwort,
         })
         .expect("Erste Weichensteuerung gesendet");
-    assert!(smol::block_on(empfänger.recv()).expect("Antwort").is_ok());
+    smol::block_on(empfänger.recv()).expect("Antwort").unwrap();
 
     let (empfänger, antwort) = Antwort::neu();
     modell
@@ -216,7 +218,7 @@ fn weichensteuerung_wird_bei_reservierungsfehler_wiederhergestellt() {
             antwort,
         })
         .expect("Fehlerhafte Anpassung gesendet");
-    assert!(smol::block_on(empfänger.recv()).expect("Antwort").is_err());
+    smol::block_on(empfänger.recv()).expect("Antwort").unwrap_err();
 
     let (empfänger, antwort) = Antwort::neu();
     modell
@@ -253,20 +255,20 @@ fn warten_auf_kontakt_trigger() {
 
     smol::block_on(executor.run(async move {
         let (antwort_empfänger, antwort) = Antwort::neu();
-        assert!(sender.send(KontaktBefehl::Warten { antwort }).await.is_ok());
-        assert!(sender.send(KontaktBefehl::Ausgelöst(Level::Low)).await.is_ok());
+        sender.send(KontaktBefehl::Warten { antwort }).await.unwrap();
+        sender.send(KontaktBefehl::Ausgelöst(Level::Low)).await.unwrap();
         Timer::after(Duration::from_millis(2)).await;
         assert!(matches!(antwort_empfänger.try_recv(), Err(channel::TryRecvError::Empty)));
-        assert!(sender.send(KontaktBefehl::Ausgelöst(Level::High)).await.is_ok());
+        sender.send(KontaktBefehl::Ausgelöst(Level::High)).await.unwrap();
         assert_eq!(antwort_empfänger.recv().await.expect("Trigger-Antwort"), Level::High);
         let (empfänger, antwort) = Antwort::neu();
-        assert!(sender.send(KontaktBefehl::Entnehmen { antwort }).await.is_ok());
+        sender.send(KontaktBefehl::Entnehmen { antwort }).await.unwrap();
         let _ = empfänger.recv().await.expect("Kontakt entnommen");
     }));
 
     let levels = std::iter::from_fn(|| gui_empfänger.try_recv().ok())
         .filter_map(|ereignis| match ereignis {
-            Ereignis::Status(Status::Kontakt { level, .. }) => Some(level),
+            Ereignis::Status(Status::Kontakt { level, name: _ }) => Some(level),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -300,7 +302,7 @@ fn gleis_kontakt_steuerung_hinzufügen_und_entfernen() {
         .expect("Kontakt-Hinzufügen gesendet");
     assert!(matches!(
         smol::block_on(empfänger.recv()).expect("Kontakt-Hinzufügen Antwort"),
-        Ok(Some(Status::Kontakt { name, .. })) if name == "Kontakt-Lifecycle"
+        Ok(Some(Status::Kontakt { name, level: _ })) if name == "Kontakt-Lifecycle"
     ));
 
     let (empfänger, antwort) = Antwort::neu();
@@ -313,6 +315,6 @@ fn gleis_kontakt_steuerung_hinzufügen_und_entfernen() {
     let _status = smol::block_on(empfänger.recv())
         .expect("Kontakt-Entfernen Antwort")
         .expect("Kontakt entfernt");
-    assert!(matches!(_status, None));
+    assert!(_status.is_none());
     let _pin_wieder_frei = lager.write().reserviere_pin(pin).expect("Kontakt-Pin freigegeben");
 }

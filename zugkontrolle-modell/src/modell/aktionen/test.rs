@@ -2,6 +2,8 @@
 
 use std::{future::Future, rc::Rc, time::Duration};
 
+use crate::*;
+
 use zugkontrolle_gleis::{
     steuerung::streckenabschnitt, weiche::gerade::Richtung as WeichenRichtung,
 };
@@ -46,7 +48,7 @@ fn plan_ausführung_meldet_ende() {
     assert!(matches!(
         smol::block_on(async {
             smol::future::or(async { Some(gui_empfänger.recv().await) }, async {
-                smol::Timer::after(Duration::from_secs(1)).await;
+                Timer::after(Duration::from_secs(1)).await;
                 None
             }).await.expect("Zeitüberschreitung")
         }),
@@ -73,7 +75,7 @@ fn plan_abbrechen_meldet_abbruch() {
     assert!(matches!(
         smol::block_on(async {
             smol::future::or(async { Some(gui_empfänger.recv().await) }, async {
-                smol::Timer::after(Duration::from_secs(1)).await;
+                Timer::after(Duration::from_secs(1)).await;
                 None
             }).await.expect("Zeitüberschreitung")
         }),

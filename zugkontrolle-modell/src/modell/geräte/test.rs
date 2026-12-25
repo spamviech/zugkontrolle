@@ -2,8 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::*;
 use nonempty::NonEmpty;
-use parking_lot::RwLock;
 use zugkontrolle_gleis::{
     steuerung::geschwindigkeit::{Leiter, Mittelleiter},
     weiche::gerade::{Richtung as WeichenRichtung, RichtungAnschlüsse},
@@ -45,41 +45,43 @@ fn umdrehen_mittelleiter_reihenfolge_und_status() {
     );
     let (gerät, dauer) = smol::block_on(executor.run(async move {
         let (empfänger, antwort) = Antwort::neu();
-        assert!(
-            sender
-                .send(GeschwindigkeitBefehl::Setzen {
-                    wert: 5,
-                    einstellungen: einstellungen.clone(),
-                    antwort,
-                })
-                .await
-                .is_ok()
-        );
+        sender
+            .send(GeschwindigkeitBefehl::Setzen {
+                wert: 5,
+                einstellungen: einstellungen.clone(),
+                antwort,
+            })
+            .await
+            .unwrap();
         empfänger.recv().await.expect("Set-Antwort").expect("Setzen erfolgreich");
 
         let start = Instant::now();
         let (empfänger, antwort) = Antwort::neu();
-        assert!(
-            sender.send(GeschwindigkeitBefehl::Umdrehen { einstellungen, antwort }).await.is_ok()
-        );
+        sender.send(GeschwindigkeitBefehl::Umdrehen { einstellungen, antwort }).await.unwrap();
         empfänger.recv().await.expect("Umdreh-Antwort").expect("Umdrehen erfolgreich");
         let dauer = start.elapsed();
 
         let (empfänger, antwort) = Antwort::neu();
-        assert!(sender.send(GeschwindigkeitBefehl::Entnehmen { antwort }).await.is_ok());
+        sender.send(GeschwindigkeitBefehl::Entnehmen { antwort }).await.unwrap();
         (empfänger.recv().await.expect("Geschwindigkeit entnommen"), dauer)
     }));
 
     assert!(dauer >= Duration::from_millis(20), "Wartefolge zu kurz: {dauer:?}");
     let werte = std::iter::from_fn(|| gui_empfänger.try_recv().ok())
         .filter_map(|ereignis| match ereignis {
-            Ereignis::Status(Status::Geschwindigkeit { wert, .. }) => Some(wert),
+            Ereignis::Status(Status::Geschwindigkeit { wert, name: _, fahrtrichtung: _ }) => {
+                Some(wert)
+            },
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(werte, [5, 0, 0, 0]);
     assert_eq!(gerät.aktuelle_geschwindigkeit(), 0);
-    let Leiter::Mittelleiter(Mittelleiter::KonstanteSpannung { umdrehen, .. }) = gerät.leiter
+    let Leiter::Mittelleiter(Mittelleiter::KonstanteSpannung {
+        umdrehen,
+        geschwindigkeit: _,
+        letzter_wert: _,
+    }) = gerät.leiter
     else {
         panic!("Mittelleiter erwartet");
     };
@@ -109,38 +111,29 @@ fn gerät_fifo_queue() {
     let gerät = smol::block_on(executor.run(async move {
         let (geschlossen, antwort) = Antwort::neu();
         drop(geschlossen);
-        assert!(
-            sender
-                .send(GeschwindigkeitBefehl::Setzen {
-                    wert: 1,
-                    einstellungen: einstellungen(),
-                    antwort,
-                })
-                .await
-                .is_ok()
-        );
+        sender
+            .send(GeschwindigkeitBefehl::Setzen {
+                wert: 1,
+                einstellungen: einstellungen(),
+                antwort,
+            })
+            .await
+            .unwrap();
 
         let (zweite_antwort, zweite) = Antwort::neu();
         let (dritte_antwort, dritte) = Antwort::neu();
         for (wert, antwort) in [(2, zweite), (3, dritte)] {
-            assert!(
-                sender
-                    .send(GeschwindigkeitBefehl::Setzen {
-                        wert,
-                        einstellungen: einstellungen(),
-                        antwort,
-                    })
-                    .await
-                    .is_ok()
-            );
+            sender
+                .send(GeschwindigkeitBefehl::Setzen {
+                    wert,
+                    einstellungen: einstellungen(),
+                    antwort,
+                })
+                .await
+                .unwrap();
         }
         let (entnommen, entnehmen_antwort) = Antwort::neu();
-        assert!(
-            sender
-                .send(GeschwindigkeitBefehl::Entnehmen { antwort: entnehmen_antwort })
-                .await
-                .is_ok()
-        );
+        sender.send(GeschwindigkeitBefehl::Entnehmen { antwort: entnehmen_antwort }).await.unwrap();
         zweite_antwort.recv().await.expect("Zweite Aktion").expect("Setzen erfolgreich");
         dritte_antwort.recv().await.expect("Dritte Aktion").expect("Setzen erfolgreich");
         entnommen.recv().await.expect("Geschwindigkeit entnommen")
@@ -149,7 +142,9 @@ fn gerät_fifo_queue() {
     assert_eq!(gerät.aktuelle_geschwindigkeit(), 3);
     let werte = std::iter::from_fn(|| gui_empfänger.try_recv().ok())
         .filter_map(|ereignis| match ereignis {
-            Ereignis::Status(Status::Geschwindigkeit { wert, .. }) => Some(wert),
+            Ereignis::Status(Status::Geschwindigkeit { wert, name: _, fahrtrichtung: _ }) => {
+                Some(wert)
+            },
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -181,16 +176,9 @@ fn entnehmen_wartet_auf_laufende_aktion() {
         };
         let (aktion_empfänger, antwort) = Antwort::neu();
         let start = Instant::now();
-        assert!(
-            sender.send(GeschwindigkeitBefehl::Umdrehen { einstellungen, antwort }).await.is_ok()
-        );
+        sender.send(GeschwindigkeitBefehl::Umdrehen { einstellungen, antwort }).await.unwrap();
         let (entnehmen_empfänger, entnehmen_antwort) = Antwort::neu();
-        assert!(
-            sender
-                .send(GeschwindigkeitBefehl::Entnehmen { antwort: entnehmen_antwort })
-                .await
-                .is_ok()
-        );
+        sender.send(GeschwindigkeitBefehl::Entnehmen { antwort: entnehmen_antwort }).await.unwrap();
         let gerät = entnehmen_empfänger.recv().await.expect("Gerät entnommen");
         let dauer = start.elapsed();
         aktion_empfänger.recv().await.expect("Aktion beendet").expect("Umdrehen erfolgreich");
@@ -233,38 +221,30 @@ fn verschiedene_geraete_laufen_verschachtelt() {
         let einstellungen =
             Einstellungen { stopp_zeit: Duration::from_millis(500), ..einstellungen() };
         let (speed_antwort, speed_reply) = Antwort::neu();
-        assert!(
-            speed_sender
-                .send(GeschwindigkeitBefehl::Umdrehen { einstellungen, antwort: speed_reply })
-                .await
-                .is_ok()
-        );
+        speed_sender
+            .send(GeschwindigkeitBefehl::Umdrehen { einstellungen, antwort: speed_reply })
+            .await
+            .unwrap();
 
         let (track_antwort, track_reply) = Antwort::neu();
-        assert!(
-            track_sender
-                .send(StreckenabschnittBefehl::Strom { fließend: true, antwort: track_reply })
-                .await
-                .is_ok()
-        );
+        track_sender
+            .send(StreckenabschnittBefehl::Strom { fließend: true, antwort: track_reply })
+            .await
+            .unwrap();
         track_antwort.recv().await.expect("Strom-Antwort").expect("Strom eingeschaltet");
         assert!(matches!(speed_antwort.try_recv(), Err(channel::TryRecvError::Empty)));
         speed_antwort.recv().await.expect("Umdreh-Antwort").expect("Umdrehen erfolgreich");
 
         let (track_done, track_return) = Antwort::neu();
         let (speed_done, speed_return) = Antwort::neu();
-        assert!(
-            track_sender
-                .send(StreckenabschnittBefehl::Entnehmen { antwort: track_return })
-                .await
-                .is_ok()
-        );
-        assert!(
-            speed_sender
-                .send(GeschwindigkeitBefehl::Entnehmen { antwort: speed_return })
-                .await
-                .is_ok()
-        );
+        track_sender
+            .send(StreckenabschnittBefehl::Entnehmen { antwort: track_return })
+            .await
+            .unwrap();
+        speed_sender
+            .send(GeschwindigkeitBefehl::Entnehmen { antwort: speed_return })
+            .await
+            .unwrap();
         let _ = track_done.recv().await.expect("Abschnitt entnommen");
         let _ = speed_done.recv().await.expect("Geschwindigkeit entnommen");
     }));
@@ -290,23 +270,21 @@ fn abgebrochene_befehle_werden_übersprungen() {
     let gerät = smol::block_on(executor.run(async move {
         let (geschlossen, antwort) = Antwort::neu();
         drop(geschlossen);
-        assert!(
-            sender
-                .send(GeschwindigkeitBefehl::Setzen {
-                    wert: 7,
-                    einstellungen: einstellungen(),
-                    antwort,
-                })
-                .await
-                .is_ok()
-        );
+        sender
+            .send(GeschwindigkeitBefehl::Setzen {
+                wert: 7,
+                einstellungen: einstellungen(),
+                antwort,
+            })
+            .await
+            .unwrap();
         let (empfänger, antwort) = Antwort::neu();
-        assert!(sender.send(GeschwindigkeitBefehl::Entnehmen { antwort }).await.is_ok());
+        sender.send(GeschwindigkeitBefehl::Entnehmen { antwort }).await.unwrap();
         empfänger.recv().await.expect("Geschwindigkeit entnommen")
     }));
 
     assert_eq!(gerät.aktuelle_geschwindigkeit(), 0);
-    assert!(gui_empfänger.try_recv().is_err());
+    gui_empfänger.try_recv().unwrap_err();
 }
 
 #[test]
@@ -317,16 +295,16 @@ fn weiche_fehler_setzt_richtung_zurück() {
         WeichenRichtung::Gerade,
         (),
     );
-    let fehler = gerät.schalten_start_mit(WeichenRichtung::Kurve, |_, _| Err("Schaltfehler"));
+    let fehler = gerät.schalten_start_mit(WeichenRichtung::Kurve, |(), _| Err("Schaltfehler"));
     assert!(matches!(fehler, Err("Schaltfehler")));
     assert_eq!(gerät.richtung(), WeichenRichtung::Gerade);
 
     let zurücksetzen = gerät
-        .schalten_start_mit(WeichenRichtung::Kurve, |_, _| Ok::<(), &str>(()))
+        .schalten_start_mit(WeichenRichtung::Kurve, |(), _| Ok::<(), &str>(()))
         .expect("Schaltvorgang startet");
     assert!(
         gerät
-            .schalten_ende_mit(&WeichenRichtung::Kurve, zurücksetzen, |_, _| Err("Schaltfehler"))
+            .schalten_ende_mit(&WeichenRichtung::Kurve, zurücksetzen, |(), _| Err("Schaltfehler"))
             .is_err()
     );
     assert_eq!(gerät.richtung(), WeichenRichtung::Gerade);
@@ -352,20 +330,18 @@ fn weiche_schalten_start_sleep_ende() {
     let (gerät, dauer) = smol::block_on(executor.run(async move {
         let (empfänger, antwort) = Antwort::neu();
         let start = Instant::now();
-        assert!(
-            sender
-                .send(WeicheBefehl::Schalten {
-                    richtung: WeichenRichtung::Kurve,
-                    schalten_zeit: Duration::from_millis(10),
-                    antwort,
-                })
-                .await
-                .is_ok()
-        );
+        sender
+            .send(WeicheBefehl::Schalten {
+                richtung: WeichenRichtung::Kurve,
+                schalten_zeit: Duration::from_millis(10),
+                antwort,
+            })
+            .await
+            .unwrap();
         empfänger.recv().await.expect("Schalt-Antwort").expect("Weiche geschaltet");
         let dauer = start.elapsed();
         let (empfänger, antwort) = Antwort::neu();
-        assert!(sender.send(WeicheBefehl::Entnehmen { antwort }).await.is_ok());
+        sender.send(WeicheBefehl::Entnehmen { antwort }).await.unwrap();
         (empfänger.recv().await.expect("Weiche entnommen"), dauer)
     }));
 
@@ -374,7 +350,7 @@ fn weiche_schalten_start_sleep_ende() {
     assert_eq!(gerät.anschluss_fließend(&WeichenRichtung::Kurve), Fließend::Gesperrt);
     assert!(matches!(
         gui_empfänger.try_recv(),
-        Ok(Ereignis::Status(Status::Weiche { richtung, .. }))
+        Ok(Ereignis::Status(Status::Weiche { richtung, name: _ }))
             if richtung == Some(WeichenStatusRichtung::Gerade(WeichenRichtung::Kurve))
     ));
 }
@@ -402,19 +378,17 @@ fn fahrtrichtung_zweileiter() {
     );
     let gerät = smol::block_on(executor.run(async move {
         let (empfänger, antwort) = Antwort::neu();
-        assert!(
-            sender
-                .send(GeschwindigkeitBefehl::Fahrtrichtung {
-                    neu: Fahrtrichtung::Rückwärts,
-                    einstellungen: einstellungen(),
-                    antwort,
-                })
-                .await
-                .is_ok()
-        );
+        sender
+            .send(GeschwindigkeitBefehl::Fahrtrichtung {
+                neu: Fahrtrichtung::Rückwärts,
+                einstellungen: einstellungen(),
+                antwort,
+            })
+            .await
+            .unwrap();
         empfänger.recv().await.expect("Fahrtrichtungs-Antwort").expect("Fahrtrichtung gesetzt");
         let (empfänger, antwort) = Antwort::neu();
-        assert!(sender.send(GeschwindigkeitBefehl::Entnehmen { antwort }).await.is_ok());
+        sender.send(GeschwindigkeitBefehl::Entnehmen { antwort }).await.unwrap();
         empfänger.recv().await.expect("Geschwindigkeit entnommen")
     }));
 
@@ -423,7 +397,8 @@ fn fahrtrichtung_zweileiter() {
         ereignis,
         Ereignis::Status(Status::Geschwindigkeit {
             fahrtrichtung: Some(Fahrtrichtung::Rückwärts),
-            ..
+            name: _,
+            wert: _
         })
     )));
 }
@@ -447,18 +422,16 @@ fn strom_status() {
 
     smol::block_on(executor.run(async move {
         let (empfänger, antwort) = Antwort::neu();
-        assert!(
-            sender.send(StreckenabschnittBefehl::Strom { fließend: true, antwort }).await.is_ok()
-        );
+        sender.send(StreckenabschnittBefehl::Strom { fließend: true, antwort }).await.unwrap();
         empfänger.recv().await.expect("Strom-Antwort").expect("Strom eingeschaltet");
         let (empfänger, antwort) = Antwort::neu();
-        assert!(sender.send(StreckenabschnittBefehl::Entnehmen { antwort }).await.is_ok());
+        sender.send(StreckenabschnittBefehl::Entnehmen { antwort }).await.unwrap();
         let _ = empfänger.recv().await.expect("Abschnitt entnommen");
     }));
 
     assert!(matches!(
         gui_empfänger.try_recv(),
-        Ok(Ereignis::Status(Status::Streckenabschnitt { fließend: true, .. }))
+        Ok(Ereignis::Status(Status::Streckenabschnitt { fließend: true, name: _ }))
     ));
 }
 
@@ -481,20 +454,18 @@ fn abbrechen_während_weiche_schalten_gibt_pin_frei() {
     );
     let gerät = smol::block_on(executor.run(async move {
         let (antwort_empfänger, antwort) = Antwort::neu();
-        assert!(
-            sender
-                .send(WeicheBefehl::Schalten {
-                    richtung: WeichenRichtung::Kurve,
-                    schalten_zeit: Duration::from_millis(10),
-                    antwort,
-                })
-                .await
-                .is_ok()
-        );
+        sender
+            .send(WeicheBefehl::Schalten {
+                richtung: WeichenRichtung::Kurve,
+                schalten_zeit: Duration::from_millis(10),
+                antwort,
+            })
+            .await
+            .unwrap();
         loop {
             if matches!(
                 gui_empfänger.try_recv(),
-                Ok(Ereignis::Status(Status::Weiche { richtung, .. }))
+                Ok(Ereignis::Status(Status::Weiche { richtung, name: _ }))
                     if richtung == Some(WeichenStatusRichtung::Gerade(WeichenRichtung::Kurve))
             ) {
                 break;
@@ -503,7 +474,7 @@ fn abbrechen_während_weiche_schalten_gibt_pin_frei() {
         }
         drop(antwort_empfänger);
         let (empfänger, antwort) = Antwort::neu();
-        assert!(sender.send(WeicheBefehl::Entnehmen { antwort }).await.is_ok());
+        sender.send(WeicheBefehl::Entnehmen { antwort }).await.unwrap();
         empfänger.recv().await.expect("Weiche nach Schalten entnommen")
     }));
 

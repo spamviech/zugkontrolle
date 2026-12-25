@@ -28,7 +28,7 @@ use zugkontrolle_gleis::{
             Fahrtrichtung, Geschwindigkeit, GeschwindigkeitSerialisiert,
             Name as GeschwindigkeitName,
         },
-        kontakt::{Kontakt, KontaktSerialisiert, MitKontakt},
+        kontakt::{Kontakt, KontaktSerialisiert},
         plan::{
             AktionEnum, AktionGeschwindigkeit, AktionMitIds, AktionSchalten,
             AktionStreckenabschnitt, AktionWarten, AnyAktionSchalten, DreiwegeWeiche,
@@ -68,6 +68,7 @@ pub struct Antwort<T> {
 
 impl<T> Antwort<T> {
     /// Erzeuge eine neue Antwort.
+    #[must_use]
     pub fn neu() -> (channel::Receiver<T>, Self) {
         let (sender, receiver) = channel::bounded(1);
         (receiver, Self { sender })
@@ -75,7 +76,7 @@ impl<T> Antwort<T> {
 
     /// Sende die Antwort.
     pub fn beantworten(self, wert: T) -> Result<(), T> {
-        self.sender.try_send(wert).map_err(|fehler| fehler.into_inner())
+        self.sender.try_send(wert).map_err(channel::TrySendError::into_inner)
     }
 
     /// Prüfe, ob der Empfänger der Antwort noch wartet.
@@ -316,6 +317,7 @@ impl ModellHandle {
     }
 
     /// Teste, ob die Modell-Schleife erreichbar ist.
+    #[must_use]
     pub fn ist_offen(&self) -> bool {
         !self.sender.is_closed()
     }

@@ -1,48 +1,12 @@
 //! Tests für den Modell-Thread und dessen Geräte-Tasks.
 
-use std::{
-    collections::HashMap,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::Duration;
 
-use nonempty::NonEmpty;
-use parking_lot::RwLock;
-use smol::channel;
-use zugkontrolle_anschluss::{
-    Lager,
-    de_serialisieren::Serialisiere as _,
-    level::Level,
-    polarität::{Fließend, Polarität},
-    trigger::Trigger,
-};
+use zugkontrolle_anschluss::{Lager, polarität::Polarität};
 use zugkontrolle_argumente::I2cSettings;
-use zugkontrolle_gleis::steuerung::{
-    plan::{
-        AktionEnum, AktionSchalten, AktionStreckenabschnitt, AktionWarten, AnyAktionSchalten,
-        GeradeWeicheId, PlanEnum,
-    },
-    streckenabschnitt,
-};
-use zugkontrolle_gleis::{
-    id::AnyIdSteuerungSerialisiert,
-    steuerung::{
-        geschwindigkeit::{Geschwindigkeit, Leiter, Mittelleiter, Name as GeschwindigkeitName},
-        kontakt::{Kontakt, KontaktSerialisiert, Name as KontaktName},
-        streckenabschnitt::{Name as StreckenabschnittName, Streckenabschnitt},
-        weiche::Weiche,
-    },
-    weiche::{gerade::Richtung as WeichenRichtung, gerade::RichtungAnschlüsse},
-};
-use zugkontrolle_id::GleisId;
 use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
 
-use super::{
-    Antwort, AusführungsFehler, AusführungsId, Befehl, Einstellungen, Ereignis, Fahrtrichtung,
-    GeschwindigkeitBefehl, KontaktBefehl, LocalExecutor, Modell, Registry, Status,
-    StreckenabschnittBefehl, Timer, WeicheBefehl, geräte::kontakt_task,
-    starte_geschwindigkeit_task, starte_streckenabschnitt_task, starte_weiche_task,
-};
+use super::Einstellungen;
 
 pub(super) fn einstellungen() -> Einstellungen {
     Einstellungen {

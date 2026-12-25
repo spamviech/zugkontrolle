@@ -3,7 +3,18 @@
 use super::aktionen::{aktion_ausführen, plan_ausführen};
 #[cfg(test)]
 use super::geräte::kontakt_task;
-use super::*;
+use super::{
+    AktionsFehler, Anschlüsse, Antwort, AnyId, AnyIdSteuerungSerialisiert, Arc, AusführungsFehler,
+    AusführungsId, Befehl, Debug, Ereignis, Ergebnis, Fließend, Future, GeschwindigkeitBefehl,
+    GeschwindigkeitName, GeschwindigkeitSerialisiert, HashMap, Kontakt, KontaktBefehl,
+    KontaktSerialisiert, LadenDaten, LadenErgebnis, Lager, Level, LocalExecutor, MitRichtung,
+    Registry, RegistryHandle, Reserviere, RwLock, Sender, Serialisiere, Status,
+    StreckenabschnittBefehl, StreckenabschnittName, StreckenabschnittSerialisiert, Weiche,
+    WeicheBefehl, WeicheSender, WeicheSerialisiert, WeichenStatusRichtung, WeichenSteuerung,
+    channel, starte_geschwindigkeit_task, starte_kontakt_task, starte_streckenabschnitt_task,
+    starte_weiche_task,
+};
+use zugkontrolle_gleis::steuerung::kontakt::MitKontakt as _;
 
 fn ausführung_fehler(fehler: AktionsFehler, index: usize) -> AusführungsFehler {
     match fehler {
@@ -62,10 +73,10 @@ async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
     } else {
         Anschlüsse::default()
     };
-    let reserviert = serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ());
+    let reserviert = serialisiert.reserviere(&mut lager.write(), anschlüsse, (), &(), &mut ());
     let ergebnis = match reserviert {
         Ergebnis::Wert { anschluss, anschlüsse: _ }
-        | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+        | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
             let status = Status::Geschwindigkeit {
                 name: name.clone(),
                 wert: anschluss.aktuelle_geschwindigkeit(),
@@ -85,10 +96,10 @@ async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
         Ergebnis::Fehler { fehler, anschlüsse } => {
             let mut meldung = format!("{fehler:?}");
             if let Some(alt_serialisiert) = alt_serialisiert {
-                match alt_serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ())
+                match alt_serialisiert.reserviere(&mut lager.write(), anschlüsse, (), &(), &mut ())
                 {
                     Ergebnis::Wert { anschluss, anschlüsse: _ }
-                    | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+                    | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
                         let sender = starte_geschwindigkeit_task(
                             executor.as_ref(),
                             name.clone(),
@@ -164,10 +175,10 @@ async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
     } else {
         Anschlüsse::default()
     };
-    let reserviert = serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ());
+    let reserviert = serialisiert.reserviere(&mut lager.write(), anschlüsse, (), &(), &mut ());
     let ergebnis = match reserviert {
         Ergebnis::Wert { anschluss, anschlüsse: _ }
-        | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+        | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
             let status = Status::Streckenabschnitt {
                 name: name.clone(),
                 fließend: anschluss.fließend() == Fließend::Fließend,
@@ -190,10 +201,10 @@ async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
         Ergebnis::Fehler { fehler, anschlüsse } => {
             let mut meldung = format!("{fehler:?}");
             if let Some(alt_serialisiert) = alt_serialisiert {
-                match alt_serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ())
+                match alt_serialisiert.reserviere(&mut lager.write(), anschlüsse, (), &(), &mut ())
                 {
                     Ergebnis::Wert { anschluss, anschlüsse: _ }
-                    | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+                    | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
                         let sender = starte_streckenabschnitt_task(
                             executor.as_ref(),
                             name.clone(),
@@ -276,10 +287,10 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
     let (kontakt_sender, kontakt_empfänger) = channel::unbounded();
     let (level_sender, level_empfänger) = channel::unbounded();
     let reserviert: Ergebnis<Kontakt> =
-        serialisiert.reserviere(&mut *lager.write(), anschlüsse, level_sender, &(), &mut ());
+        serialisiert.reserviere(&mut lager.write(), anschlüsse, level_sender, &(), &mut ());
     match reserviert {
         Ergebnis::Wert { anschluss, anschlüsse: _ }
-        | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+        | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
             let level = anschluss
                 .aktuelles_level_und_trigger()
                 .and_then(|(level, _trigger)| level)
@@ -306,14 +317,14 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
                 let (alt_kontakt_sender, alt_kontakt_empfänger) = channel::unbounded();
                 let (alt_level_sender, alt_level_empfänger) = channel::unbounded();
                 match alt_serialisiert.reserviere(
-                    &mut *lager.write(),
+                    &mut lager.write(),
                     anschlüsse,
                     alt_level_sender,
                     &(),
                     &mut (),
                 ) {
-                    Ergebnis::Wert { anschluss, .. }
-                    | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+                    Ergebnis::Wert { anschluss, anschlüsse: _ }
+                    | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
                         starte_kontakt_task(
                             executor.as_ref(),
                             anschluss,
@@ -327,7 +338,7 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
                             .await
                             .unwrap_or_default();
                     },
-                    Ergebnis::Fehler { fehler, .. } => {
+                    Ergebnis::Fehler { fehler, anschlüsse: _ } => {
                         meldung.push_str(&format!("; Wiederherstellen fehlgeschlagen: {fehler:?}"));
                     },
                 }
@@ -378,9 +389,10 @@ where
     };
     let name = serialisiert.name.clone();
     let status_richtung = serialisiert.richtung.aktuelle_richtung().map(Into::into);
-    let reserviert = serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ());
+    let reserviert = serialisiert.reserviere(&mut lager.write(), anschlüsse, (), &(), &mut ());
     match reserviert {
-        Ergebnis::Wert { anschluss, .. } | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+        Ergebnis::Wert { anschluss, anschlüsse: _ }
+        | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
             let sender = starte_weiche_task(executor.as_ref(), name.clone(), anschluss, gui_sender);
             Ok(Some((Status::Weiche { name, richtung: status_richtung }, sender)))
         },
@@ -388,10 +400,10 @@ where
             let mut meldung = format!("{fehler:?}");
             if let Some(alt_serialisiert) = alt_serialisiert {
                 let alt_name = alt_serialisiert.name.clone();
-                match alt_serialisiert.reserviere(&mut *lager.write(), anschlüsse, (), &(), &mut ())
+                match alt_serialisiert.reserviere(&mut lager.write(), anschlüsse, (), &(), &mut ())
                 {
-                    Ergebnis::Wert { anschluss, .. }
-                    | Ergebnis::WertMitWarnungen { anschluss, .. } => {
+                    Ergebnis::Wert { anschluss, anschlüsse: _ }
+                    | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
                         let sender = starte_weiche_task(
                             executor.as_ref(),
                             alt_name,
@@ -400,7 +412,7 @@ where
                         );
                         return Err((meldung, Some(sender)));
                     },
-                    Ergebnis::Fehler { fehler, .. } => {
+                    Ergebnis::Fehler { fehler, anschlüsse: _ } => {
                         meldung.push_str(&format!("; Wiederherstellen fehlgeschlagen: {fehler:?}"));
                     },
                 }

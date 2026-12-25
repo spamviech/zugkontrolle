@@ -1,6 +1,12 @@
 //! Ausführung von Aktionen und Plänen über die Geräte-Queues.
 
-use super::*;
+use super::{
+    AktionEnum, AktionGeschwindigkeit, AktionMitIds, AktionSchalten, AktionStreckenabschnitt,
+    AktionWarten, AktionsFehler, Antwort, AnyAktionSchalten, AnyId, Einstellungen, Fließend,
+    Future, GeradeWeicheId, GeschwindigkeitBefehl, GeschwindigkeitName, KontaktBefehl, KontaktId,
+    LaufzeitIds, Pin, PlanEnum, PlanIds, RegistryHandle, Sender, StreckenabschnittBefehl,
+    StreckenabschnittName, Timer, WeicheBefehl, WeicheSender,
+};
 
 /// Sende einen Geräte-Befehl und warte auf seine Antwort.
 async fn befehl_senden<T>(
@@ -25,9 +31,11 @@ async fn geschwindigkeit_aktion_ausführen(
     registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
     let name = match &aktion {
-        AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit, .. }
+        AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit, wert: _ }
         | AktionGeschwindigkeit::Umdrehen { geschwindigkeit }
-        | AktionGeschwindigkeit::Fahrtrichtung { geschwindigkeit, .. } => geschwindigkeit,
+        | AktionGeschwindigkeit::Fahrtrichtung { geschwindigkeit, fahrtrichtung: _ } => {
+            geschwindigkeit
+        },
     };
     let name = name.clone();
     let sender = registry
@@ -36,7 +44,7 @@ async fn geschwindigkeit_aktion_ausführen(
         .unwrap_or_default()
         .ok_or(AktionsFehler::NameUnbekannt)?;
     match aktion {
-        AktionGeschwindigkeit::Geschwindigkeit { wert, .. } => {
+        AktionGeschwindigkeit::Geschwindigkeit { wert, geschwindigkeit: _ } => {
             befehl_senden(&sender, |antwort| GeschwindigkeitBefehl::Setzen {
                 wert,
                 einstellungen,
@@ -44,14 +52,14 @@ async fn geschwindigkeit_aktion_ausführen(
             })
             .await
         },
-        AktionGeschwindigkeit::Umdrehen { .. } => {
+        AktionGeschwindigkeit::Umdrehen { geschwindigkeit: _ } => {
             befehl_senden(&sender, |antwort| GeschwindigkeitBefehl::Umdrehen {
                 einstellungen,
                 antwort,
             })
             .await
         },
-        AktionGeschwindigkeit::Fahrtrichtung { fahrtrichtung, .. } => {
+        AktionGeschwindigkeit::Fahrtrichtung { fahrtrichtung, geschwindigkeit: _ } => {
             befehl_senden(&sender, |antwort| GeschwindigkeitBefehl::Fahrtrichtung {
                 neu: fahrtrichtung,
                 einstellungen,

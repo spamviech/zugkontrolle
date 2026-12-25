@@ -266,9 +266,9 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
 - [x] Remove the remaining handle-based plan execution and update paths (including
   the `Ausführen` trait, `async_ausführen!`, and `aktualisieren::Steuerung<T>`); simplify or remove
   `aktualisieren.rs` as needed, and verify the legacy symbols are absent with `rg`.
-- [ ] Run `cargo fmt --check`, `cargo clippy --workspace --all-targets`, and
+- [x] Run `cargo fmt --check`, `cargo clippy --workspace --all-targets`, and
   `cargo test --workspace` after the cleanup.
-- [ ] Fix remaining cargo and clippy warnings.
+- [-] Fix remaining cargo and clippy warnings.
 
 **Automated Verification** (Modell-Tests mit `smol::future::block_on`, Build ohne `raspi`):
 - [x] `modell::test::umdrehen_mittelleiter_reihenfolge_und_status` (Unit): Geschwindigkeit 0 → Wartezeit ≥ `stopp_zeit` → Umdrehen an → ≥ `umdrehen_zeit` → aus; Status-Ereignisse in Reihenfolge.
