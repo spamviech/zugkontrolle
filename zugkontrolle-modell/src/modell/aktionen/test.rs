@@ -2,11 +2,31 @@
 
 use super::super::test::*;
 use super::*;
-use std::time::Duration;
+use std::{future::Future, rc::Rc, time::Duration};
 use zugkontrolle_gleis::{
     steuerung::streckenabschnitt, weiche::gerade::Richtung as WeichenRichtung,
 };
 use zugkontrolle_id::GleisId;
+
+fn mit_registry<F, Fut, R>(registry: Registry, aufrufen: F) -> R
+where
+    F: FnOnce(RegistryHandle) -> Fut,
+    Fut: Future<Output = R> + 'static,
+    R: 'static,
+{
+    let executor = Rc::new(LocalExecutor::new());
+    let (sender, receiver) = channel::unbounded();
+    let registry_handle = RegistryHandle(sender);
+    executor
+        .spawn(async move {
+            let mut registry = registry;
+            while let Ok(request) = receiver.recv().await {
+                (request.0)(&mut registry);
+            }
+        })
+        .detach();
+    smol::block_on(executor.run(aufrufen(registry_handle)))
+}
 
 #[test]
 fn plan_ausführung_meldet_ende() {
@@ -71,11 +91,9 @@ fn gleis_entfernt_fehler() {
         richtung: WeichenRichtung::Kurve,
     }));
     assert_eq!(
-        smol::block_on(aktion_ausführen(
-            aktion,
-            einstellungen(),
-            Rc::new(RefCell::new(Registry::default())),
-        )),
+        mit_registry(Registry::default(), |registry| {
+            aktion_ausführen(aktion, einstellungen(), registry)
+        }),
         Err(AktionsFehler::GleisNichtGefunden)
     );
 }
@@ -95,10 +113,10 @@ fn plan_verschachtelt() {
         endlosschleife: false,
     };
     let plan = PlanEnum { aktionen: vec![AktionEnum::Ausführen(innerer)], endlosschleife: false };
-    let registry = Rc::new(RefCell::new(Registry::default()));
-
-    smol::block_on(plan_ausführen(plan, einstellungen(), registry))
-        .expect("Verschachtelter Timer-Plan läuft durch");
+    mit_registry(Registry::default(), |registry| async move {
+        plan_ausführen(plan, einstellungen(), registry).await
+    })
+    .expect("Verschachtelter Timer-Plan läuft durch");
 }
 
 #[test]
@@ -113,11 +131,17 @@ fn plan_endlosschleife_abbrechen() {
             })],
             endlosschleife: true,
         };
-        let task = task_executor.spawn(plan_ausführen(
-            plan,
-            einstellungen(),
-            Rc::new(RefCell::new(Registry::default())),
-        ));
+        let (registry_sender, registry_receiver) = channel::unbounded();
+        let registry_handle = RegistryHandle(registry_sender);
+        task_executor
+            .spawn(async move {
+                let mut registry = Registry::default();
+                while let Ok(request) = registry_receiver.recv().await {
+                    (request.0)(&mut registry);
+                }
+            })
+            .detach();
+        let task = task_executor.spawn(plan_ausführen(plan, einstellungen(), registry_handle));
         Timer::after(Duration::from_millis(5)).await;
         drop(task);
     }));
@@ -136,13 +160,10 @@ fn plan_abbruch_bei_fehler_mit_index() {
         ],
         endlosschleife: false,
     };
-    let registry = Rc::new(RefCell::new(Registry {
-        streckenabschnitte: HashMap::new(),
-        ..Registry::default()
-    }));
-
     assert!(matches!(
-        smol::block_on(plan_ausführen(plan, einstellungen(), registry)),
+        mit_registry(Registry::default(), |registry| async move {
+            plan_ausführen(plan, einstellungen(), registry).await
+        }),
         Err((1, fehler)) if fehler == AktionsFehler::NameUnbekannt
     ));
 }

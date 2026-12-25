@@ -5,7 +5,6 @@
 //! [`ModellHandle`] und hält eine davon unabhängige Statuskopie.
 
 use std::{
-    cell::RefCell,
     collections::HashMap,
     fmt::{Debug, Formatter},
     future::Future,
@@ -269,6 +268,34 @@ struct Registry {
     streckenabschnitte: HashMap<StreckenabschnittName, Sender<StreckenabschnittBefehl>>,
     weichen: HashMap<AnyId, WeicheSender>,
     kontakte: HashMap<AnyId, Sender<KontaktBefehl>>,
+}
+
+/// Eine synchrone Änderung oder Abfrage der ausschließlich von der Modell-Schleife
+/// besessenen Registry.
+pub(crate) type RegistryOperation = Box<dyn FnOnce(&mut Registry) + 'static>;
+
+/// Nachricht an den Registry-Eigentümer.
+pub(crate) struct RegistryRequest(pub(crate) RegistryOperation);
+
+/// Asynchroner Zugriff auf die von der Modell-Schleife besessene Registry.
+#[derive(Clone)]
+pub(crate) struct RegistryHandle(pub(crate) Sender<RegistryRequest>);
+
+impl RegistryHandle {
+    /// Führe eine kurze synchrone Operation im Eigentümer-Thread aus.
+    pub(crate) async fn with<T: 'static>(
+        &self,
+        operation: impl FnOnce(&mut Registry) -> T + 'static,
+    ) -> Result<T, ()> {
+        let (sender, receiver) = channel::bounded(1);
+        self.0
+            .send(RegistryRequest(Box::new(move |registry| {
+                let _ = sender.try_send(operation(registry));
+            })))
+            .await
+            .map_err(|_| ())?;
+        receiver.recv().await.map_err(|_| ())
+    }
 }
 
 /// Verbindung zur laufenden Modell-Thread-Schleife.

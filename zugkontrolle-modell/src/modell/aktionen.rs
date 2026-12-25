@@ -22,18 +22,18 @@ async fn befehl_senden<T>(
 async fn geschwindigkeit_aktion_ausführen(
     aktion: AktionGeschwindigkeit<GeschwindigkeitName>,
     einstellungen: Einstellungen,
-    registry: &Rc<RefCell<Registry>>,
+    registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
     let name = match &aktion {
         AktionGeschwindigkeit::Geschwindigkeit { geschwindigkeit, .. }
         | AktionGeschwindigkeit::Umdrehen { geschwindigkeit }
         | AktionGeschwindigkeit::Fahrtrichtung { geschwindigkeit, .. } => geschwindigkeit,
     };
+    let name = name.clone();
     let sender = registry
-        .borrow()
-        .geschwindigkeiten
-        .get(name)
-        .cloned()
+        .with(move |registry| registry.geschwindigkeiten.get(&name).cloned())
+        .await
+        .unwrap_or_default()
         .ok_or(AktionsFehler::NameUnbekannt)?;
     match aktion {
         AktionGeschwindigkeit::Geschwindigkeit { wert, .. } => {
@@ -64,14 +64,13 @@ async fn geschwindigkeit_aktion_ausführen(
 
 async fn streckenabschnitt_aktion_ausführen(
     aktion: AktionStreckenabschnitt<StreckenabschnittName>,
-    registry: &Rc<RefCell<Registry>>,
+    registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
     let AktionStreckenabschnitt::Strom { streckenabschnitt, fließend } = aktion;
     let sender = registry
-        .borrow()
-        .streckenabschnitte
-        .get(&streckenabschnitt)
-        .cloned()
+        .with(move |registry| registry.streckenabschnitte.get(&streckenabschnitt).cloned())
+        .await
+        .unwrap_or_default()
         .ok_or(AktionsFehler::NameUnbekannt)?;
     befehl_senden(&sender, |antwort| StreckenabschnittBefehl::Strom {
         fließend: fließend == Fließend::Fließend,
@@ -84,15 +83,16 @@ async fn gerade_weiche_aktion_ausführen(
     id: AnyId,
     richtung: zugkontrolle_gleis::weiche::gerade::Richtung,
     schalten_zeit: std::time::Duration,
-    registry: &Rc<RefCell<Registry>>,
+    registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
-    let sender = {
-        let registry = registry.borrow();
-        let Some(WeicheSender::Gerade(sender)) = registry.weichen.get(&id) else {
-            return Err(AktionsFehler::GleisNichtGefunden);
-        };
-        sender.clone()
-    };
+    let sender = registry
+        .with(move |registry| match registry.weichen.get(&id) {
+            Some(WeicheSender::Gerade(sender)) => Some(sender.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap_or_default()
+        .ok_or(AktionsFehler::GleisNichtGefunden)?;
     befehl_senden(&sender, |antwort| WeicheBefehl::Schalten { richtung, schalten_zeit, antwort })
         .await
 }
@@ -101,15 +101,16 @@ async fn kurven_weiche_aktion_ausführen(
     id: AnyId,
     richtung: zugkontrolle_gleis::weiche::kurve::Richtung,
     schalten_zeit: std::time::Duration,
-    registry: &Rc<RefCell<Registry>>,
+    registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
-    let sender = {
-        let registry = registry.borrow();
-        let Some(WeicheSender::Kurve(sender)) = registry.weichen.get(&id) else {
-            return Err(AktionsFehler::GleisNichtGefunden);
-        };
-        sender.clone()
-    };
+    let sender = registry
+        .with(move |registry| match registry.weichen.get(&id) {
+            Some(WeicheSender::Kurve(sender)) => Some(sender.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap_or_default()
+        .ok_or(AktionsFehler::GleisNichtGefunden)?;
     befehl_senden(&sender, |antwort| WeicheBefehl::Schalten { richtung, schalten_zeit, antwort })
         .await
 }
@@ -118,15 +119,16 @@ async fn dreiwege_weiche_aktion_ausführen(
     id: AnyId,
     richtung: zugkontrolle_gleis::weiche::dreiwege::Richtung,
     schalten_zeit: std::time::Duration,
-    registry: &Rc<RefCell<Registry>>,
+    registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
-    let sender = {
-        let registry = registry.borrow();
-        let Some(WeicheSender::Dreiwege(sender)) = registry.weichen.get(&id) else {
-            return Err(AktionsFehler::GleisNichtGefunden);
-        };
-        sender.clone()
-    };
+    let sender = registry
+        .with(move |registry| match registry.weichen.get(&id) {
+            Some(WeicheSender::Dreiwege(sender)) => Some(sender.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap_or_default()
+        .ok_or(AktionsFehler::GleisNichtGefunden)?;
     befehl_senden(&sender, |antwort| WeicheBefehl::Schalten { richtung, schalten_zeit, antwort })
         .await
 }
@@ -138,7 +140,7 @@ async fn weiche_aktion_ausführen(
         <LaufzeitIds as PlanIds>::DreiwegeWeiche,
     >,
     schalten_zeit: std::time::Duration,
-    registry: &Rc<RefCell<Registry>>,
+    registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
     match aktion {
         AnyAktionSchalten::SchalteGerade(AktionSchalten { weiche, richtung }) => {
@@ -167,7 +169,7 @@ async fn weiche_aktion_ausführen(
 
 async fn warten_aktion_ausführen(
     aktion: AktionWarten<<LaufzeitIds as PlanIds>::Kontakt>,
-    registry: &Rc<RefCell<Registry>>,
+    registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
     match aktion {
         AktionWarten::WartenAuf { kontakt } => {
@@ -176,10 +178,9 @@ async fn warten_aktion_ausführen(
                 KontaktId::Kurve(id) => AnyId::from(id),
             };
             let sender = registry
-                .borrow()
-                .kontakte
-                .get(&id)
-                .cloned()
+                .with(move |registry| registry.kontakte.get(&id).cloned())
+                .await
+                .unwrap_or_default()
                 .ok_or(AktionsFehler::GleisNichtGefunden)?;
             let (empfänger, antwort) = Antwort::neu();
             sender
@@ -203,7 +204,7 @@ async fn warten_aktion_ausführen(
 pub(super) async fn aktion_ausführen(
     aktion: AktionMitIds,
     einstellungen: Einstellungen,
-    registry: Rc<RefCell<Registry>>,
+    registry: RegistryHandle,
 ) -> Result<(), AktionsFehler> {
     match aktion {
         AktionEnum::Geschwindigkeit(aktion) => {
@@ -228,7 +229,7 @@ pub(super) async fn aktion_ausführen(
 pub(super) fn plan_ausführen(
     plan: PlanEnum<AktionMitIds>,
     einstellungen: Einstellungen,
-    registry: Rc<RefCell<Registry>>,
+    registry: RegistryHandle,
 ) -> Pin<Box<dyn Future<Output = Result<(), (usize, AktionsFehler)>>>> {
     Box::pin(async move {
         let PlanEnum { aktionen, endlosschleife } = plan;

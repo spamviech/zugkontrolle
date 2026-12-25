@@ -244,6 +244,29 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
   (Kontakt-Level läuft über `Status`); `aktualisieren::Steuerung<T>` löschen, `MitSteuerung::steuerung_mut` ohne `sender`; handle-basierte `Aktion`/`Plan`/`Ausführen`/`async_ausführen!` und `Zustand::verknüpfe` löschen.
 - [x] Docs (Modul-Docs `modell`, `plan`), `ChangeLog.md` aktualisieren.
 
+## Post-processing Cleanup (after the current plan)
+
+- [x] Get rid of the `RefCell` in the modell-thread. Use a design based on messages instead.
+- [ ] Replace the temporary `String` representation of Weichen-Richtungen in
+  `modell::Status::Weiche` and `steuerung::status::WeicheStatus`.
+  - Use type-correct direction enums instead of `format!("{richtung:?}")` and string matching.
+  - Separate status variants or add a typed Weichen-status enum if required by the
+    different direction types (`Gerade`, `Kurve`, `Dreiwege`, `SKurve`, `Kreuzung`).
+  - Update `weiche_task`, `modell_status`/`status_weiche`, tests, and any GUI lookup code.
+- [ ] Remove the TODO comment at `WeicheStatus.richtung` and replace remaining string-based
+  direction comparisons in the status path.
+- [ ] Check for other uses of this pattern.
+- [x] Remove the extra thread from Empfänger:
+    Implement Stream by storing the smol::channel::Receiver and polling recv() directly. Its receiver provides a proper Future, so it integrates with iced's
+ executor and requires no extra thread.
+    The remaining concern is that many code paths currently expose Sender<Nachricht> as std channels; these would need to use smol::channel::Sender consistently.
+    That is feasible, and it is the cleaner lock-free asynchronous bridge.
+- [ ] Add a unit test that verifies Weichen-status directions preserve the typed enum value
+  without string conversion.
+- [ ] Run `cargo fmt --check`, `cargo clippy --workspace --all-targets`, and
+  `cargo test --workspace` after the cleanup.
+- [ ] Fix remaining cargo and clippy warnings.
+
 **Automated Verification** (Modell-Tests mit `smol::future::block_on`, Build ohne `raspi`):
 - [ ] `modell::test::umdrehen_mittelleiter_reihenfolge_und_status` (Unit): Geschwindigkeit 0 → Wartezeit ≥ `stopp_zeit` → Umdrehen an → ≥ `umdrehen_zeit` → aus; Status-Ereignisse in Reihenfolge.
 - [ ] `modell::test::fahrtrichtung_zweileiter` (Unit).
@@ -272,28 +295,6 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
 - [ ] Speichern, Anwendung neu starten, Laden: Anzeige/Pläne/Anschlüsse wie zuvor; Datei mit belegtem Pin liefert Ladefehler.
 - [ ] Alte (v4-)Datei mit Plan laden: Plan wird übernommen.
 - [ ] Beenden der Anwendung gibt die Pins frei (kein Hängen).
-
-## Post-processing Cleanup (after the current plan)
-
-- [ ] Replace the temporary `String` representation of Weichen-Richtungen in
-  `modell::Status::Weiche` and `steuerung::status::WeicheStatus`.
-  - Use type-correct direction enums instead of `format!("{richtung:?}")` and string matching.
-  - Separate status variants or add a typed Weichen-status enum if required by the
-    different direction types (`Gerade`, `Kurve`, `Dreiwege`, `SKurve`, `Kreuzung`).
-  - Update `weiche_task`, `modell_status`/`status_weiche`, tests, and any GUI lookup code.
-- [ ] Remove the TODO comment at `WeicheStatus.richtung` and replace remaining string-based
-  direction comparisons in the status path.
-- [ ] Check for other uses of this pattern.
-- [x] Remove the extra thread from Empfänger:
-    Implement Stream by storing the smol::channel::Receiver and polling recv() directly. Its receiver provides a proper Future, so it integrates with iced's
- executor and requires no extra thread.
-    The remaining concern is that many code paths currently expose Sender<Nachricht> as std channels; these would need to use smol::channel::Sender consistently.
-    That is feasible, and it is the cleaner lock-free asynchronous bridge.
-- [ ] Add a unit test that verifies Weichen-status directions preserve the typed enum value
-  without string conversion.
-- [ ] Run `cargo fmt --check`, `cargo clippy --workspace --all-targets`, and
-  `cargo test --workspace` after the cleanup.
-- [ ] Fix remaining cargo and clippy warnings.
 
 ---
 
