@@ -258,15 +258,9 @@ pub enum KontaktBefehl {
 /// Registry für Geräte-Sender. Die Einträge besitzen keine Gerätehandles.
 #[derive(Debug)]
 enum WeicheSender {
-    Gerade(
-        Sender<WeicheBefehl<zugkontrolle_gleis::weiche::gerade::Richtung, GeradeWeiche>>,
-    ),
+    Gerade(Sender<WeicheBefehl<zugkontrolle_gleis::weiche::gerade::Richtung, GeradeWeiche>>),
     Kurve(Sender<WeicheBefehl<zugkontrolle_gleis::weiche::kurve::Richtung, KurvenWeiche>>),
-    Dreiwege(
-        Sender<
-            WeicheBefehl<zugkontrolle_gleis::weiche::dreiwege::Richtung, DreiwegeWeiche>,
-        >,
-    ),
+    Dreiwege(Sender<WeicheBefehl<zugkontrolle_gleis::weiche::dreiwege::Richtung, DreiwegeWeiche>>),
 }
 
 #[derive(Debug, Default)]

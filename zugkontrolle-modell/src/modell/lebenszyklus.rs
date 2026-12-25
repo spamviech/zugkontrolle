@@ -1,6 +1,7 @@
 //! Lebenszyklus von Geräten und die Befehls-Dispatcher-Schleife.
 
 use super::aktionen::{aktion_ausführen, plan_ausführen};
+use super::geräte::kontakt_task;
 use super::*;
 
 fn ausführung_fehler(fehler: AktionsFehler, index: usize) -> AusführungsFehler {
