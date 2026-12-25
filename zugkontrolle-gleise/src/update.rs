@@ -23,7 +23,7 @@ use zugkontrolle_gleis::{
     weiche,
 };
 use zugkontrolle_typen::{
-    MitName as _, canvas::Position, skalar::Skalar, vektor::Vektor, winkel::Winkel,
+    canvas::Position, skalar::Skalar, vektor::Vektor, winkel::Winkel,
 };
 use zugkontrolle_util::event_status::EventStatus;
 

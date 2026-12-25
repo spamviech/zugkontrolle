@@ -259,18 +259,18 @@ impl Zustand {
 
         if let Some(WeichenStatusRichtung::Gerade(neue_richtung)) = richtung {
             aktualisiere_weichen_status(&mut self.gleise.weichen, name, |ziel| {
-                *ziel = neue_richtung
+                *ziel = neue_richtung;
             });
             aktualisiere_weichen_status(&mut self.gleise.s_kurven_weichen, name, |ziel| {
-                *ziel = neue_richtung
+                *ziel = neue_richtung;
             });
             aktualisiere_weichen_status(&mut self.gleise.kreuzungen, name, |ziel| {
-                *ziel = neue_richtung
+                *ziel = neue_richtung;
             });
         }
         if let Some(WeichenStatusRichtung::Kurve(neue_richtung)) = richtung {
             aktualisiere_weichen_status(&mut self.gleise.kurven_weichen, name, |ziel| {
-                *ziel = neue_richtung
+                *ziel = neue_richtung;
             });
         }
         if let Some(WeichenStatusRichtung::Dreiwege(neue_richtung)) = richtung {

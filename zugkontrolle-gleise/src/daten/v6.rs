@@ -115,6 +115,90 @@ where
         .collect()
 }
 
+/// Spurweite, Leitervariante (als Phantomtyp) und alle bekannten Gleise.
+#[derive(zugkontrolle_macros::Debug, zugkontrolle_macros::Clone, Serialize, Deserialize)]
+pub struct ZugtypSerialisiert {
+    /// Der Name des Zugtyps.
+    pub name: String,
+    /// Der [Name der Leiter-Art](BekannterLeiter::NAME) des Zugtyps.
+    pub leiter: String,
+    /// [`Spurweite`].
+    pub spurweite: Spurweite,
+    /// Alle unterstützten [`Geraden`](crate::gleis::gerade::Gerade).
+    pub geraden: HashMap<u32, GeradeUnit>,
+    /// Alle unterstützten [`Kurven`](crate::gleis::kurve::Kurve).
+    pub kurven: HashMap<u32, KurveUnit>,
+    /// Alle unterstützten [`Weichen`](crate::gleis::weiche::gerade::Weiche).
+    pub weichen: HashMap<u32, WeicheUnit>,
+    /// Alle unterstützten [`Dreiwege-Weichen`](crate::gleis::weiche::dreiwege::DreiwegeWeiche).
+    pub dreiwege_weichen: HashMap<u32, DreiwegeWeicheUnit>,
+    /// Alle unterstützten [`Kurven-Weichen`](crate::gleis::weiche::kurve::KurvenWeiche).
+    pub kurven_weichen: HashMap<u32, KurvenWeicheUnit>,
+    /// Alle unterstützten [`S-Kurven-Weichen`](crate::gleis::weiche::s_kurve::SKurvenWeiche).
+    pub s_kurven_weichen: HashMap<u32, SKurvenWeicheUnit>,
+    /// Alle unterstützten [`Kreuzungen`](crate::gleis::kreuzung::Kreuzung).
+    pub kreuzungen: HashMap<u32, KreuzungUnit>,
+    /// Frequenz in Herz für den Pwm-Antrieb.
+    pub pwm_frequenz: NichtNegativ,
+    /// Verhältnis von maximaler Fahrspannung zu Überspannung zum Umdrehen.
+    pub verhältnis_fahrspannung_überspannung: NullBisEins,
+    /// Zeit zum Anhalten vor dem Umdrehen.
+    pub stopp_zeit: Duration,
+    /// Zeit die zum Umdrehen verwendete Überspannung anliegt.
+    pub umdrehen_zeit: Duration,
+    /// Zeit die Spannung an Weichen anliegt um diese zu schalten.
+    pub schalten_zeit: Duration,
+}
+
+/// Helper-Trait to write generic code for a type or [`PhantomData`] of the same type.
+trait TypeOrPhantomData<T> {
+    /// Return [`Some`] value or [`None`] when receiving [`PhantomData`].
+    fn into_option(self) -> Option<T>;
+}
+
+impl<T> TypeOrPhantomData<T> for PhantomData<T> {
+    fn into_option(self) -> Option<T> {
+        None
+    }
+}
+
+impl<T> TypeOrPhantomData<T> for T {
+    fn into_option(self) -> Option<T> {
+        Some(self)
+    }
+}
+
+impl<L> From<v4::ZugtypSerialisiert<L>> for ZugtypSerialisiert
+where
+    L: geschwindigkeit::Leiter,
+    <L as geschwindigkeit::Leiter>::VerhältnisFahrspannungÜberspannung:
+        TypeOrPhantomData<NullBisEins>,
+    <L as geschwindigkeit::Leiter>::UmdrehenZeit: TypeOrPhantomData<Duration>,
+{
+    fn from(value: v4::ZugtypSerialisiert<L>) -> Self {
+        ZugtypSerialisiert {
+            name: value.name,
+            leiter: value.leiter,
+            spurweite: value.spurweite,
+            geraden: value.geraden,
+            kurven: value.kurven,
+            weichen: value.weichen,
+            dreiwege_weichen: value.dreiwege_weichen,
+            kurven_weichen: value.kurven_weichen,
+            s_kurven_weichen: value.s_kurven_weichen,
+            kreuzungen: value.kreuzungen,
+            pwm_frequenz: value.pwm_frequenz,
+            verhältnis_fahrspannung_überspannung: value
+                .verhältnis_fahrspannung_überspannung
+                .into_option()
+                .unwrap_or(NullBisEins::neu_unchecked(0.)),
+            stopp_zeit: value.stopp_zeit,
+            umdrehen_zeit: value.umdrehen_zeit.into_option().unwrap_or(Duration::from_secs(0)),
+            schalten_zeit: value.schalten_zeit,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{collections::HashMap, time::Duration};
@@ -473,89 +557,5 @@ mod tests {
         assert!(
             matches!(unbekannter_kontakt, Err(plan::PlanKonvertierenFehler::UnbekannteReferenz(fehler)) if fehler.art == "Kontakt" && fehler.plan == Some(name))
         );
-    }
-}
-
-/// Spurweite, Leitervariante (als Phantomtyp) und alle bekannten Gleise.
-#[derive(zugkontrolle_macros::Debug, zugkontrolle_macros::Clone, Serialize, Deserialize)]
-pub struct ZugtypSerialisiert {
-    /// Der Name des Zugtyps.
-    pub name: String,
-    /// Der [Name der Leiter-Art](BekannterLeiter::NAME) des Zugtyps.
-    pub leiter: String,
-    /// [`Spurweite`].
-    pub spurweite: Spurweite,
-    /// Alle unterstützten [`Geraden`](crate::gleis::gerade::Gerade).
-    pub geraden: HashMap<u32, GeradeUnit>,
-    /// Alle unterstützten [`Kurven`](crate::gleis::kurve::Kurve).
-    pub kurven: HashMap<u32, KurveUnit>,
-    /// Alle unterstützten [`Weichen`](crate::gleis::weiche::gerade::Weiche).
-    pub weichen: HashMap<u32, WeicheUnit>,
-    /// Alle unterstützten [`Dreiwege-Weichen`](crate::gleis::weiche::dreiwege::DreiwegeWeiche).
-    pub dreiwege_weichen: HashMap<u32, DreiwegeWeicheUnit>,
-    /// Alle unterstützten [`Kurven-Weichen`](crate::gleis::weiche::kurve::KurvenWeiche).
-    pub kurven_weichen: HashMap<u32, KurvenWeicheUnit>,
-    /// Alle unterstützten [`S-Kurven-Weichen`](crate::gleis::weiche::s_kurve::SKurvenWeiche).
-    pub s_kurven_weichen: HashMap<u32, SKurvenWeicheUnit>,
-    /// Alle unterstützten [`Kreuzungen`](crate::gleis::kreuzung::Kreuzung).
-    pub kreuzungen: HashMap<u32, KreuzungUnit>,
-    /// Frequenz in Herz für den Pwm-Antrieb.
-    pub pwm_frequenz: NichtNegativ,
-    /// Verhältnis von maximaler Fahrspannung zu Überspannung zum Umdrehen.
-    pub verhältnis_fahrspannung_überspannung: NullBisEins,
-    /// Zeit zum Anhalten vor dem Umdrehen.
-    pub stopp_zeit: Duration,
-    /// Zeit die zum Umdrehen verwendete Überspannung anliegt.
-    pub umdrehen_zeit: Duration,
-    /// Zeit die Spannung an Weichen anliegt um diese zu schalten.
-    pub schalten_zeit: Duration,
-}
-
-/// Helper-Trait to write generic code for a type or [`PhantomData`] of the same type.
-trait TypeOrPhantomData<T> {
-    /// Return [`Some`] value or [`None`] when receiving [`PhantomData`].
-    fn into_option(self) -> Option<T>;
-}
-
-impl<T> TypeOrPhantomData<T> for PhantomData<T> {
-    fn into_option(self) -> Option<T> {
-        None
-    }
-}
-
-impl<T> TypeOrPhantomData<T> for T {
-    fn into_option(self) -> Option<T> {
-        Some(self)
-    }
-}
-
-impl<L> From<v4::ZugtypSerialisiert<L>> for ZugtypSerialisiert
-where
-    L: geschwindigkeit::Leiter,
-    <L as geschwindigkeit::Leiter>::VerhältnisFahrspannungÜberspannung:
-        TypeOrPhantomData<NullBisEins>,
-    <L as geschwindigkeit::Leiter>::UmdrehenZeit: TypeOrPhantomData<Duration>,
-{
-    fn from(value: v4::ZugtypSerialisiert<L>) -> Self {
-        ZugtypSerialisiert {
-            name: value.name,
-            leiter: value.leiter,
-            spurweite: value.spurweite,
-            geraden: value.geraden,
-            kurven: value.kurven,
-            weichen: value.weichen,
-            dreiwege_weichen: value.dreiwege_weichen,
-            kurven_weichen: value.kurven_weichen,
-            s_kurven_weichen: value.s_kurven_weichen,
-            kreuzungen: value.kreuzungen,
-            pwm_frequenz: value.pwm_frequenz,
-            verhältnis_fahrspannung_überspannung: value
-                .verhältnis_fahrspannung_überspannung
-                .into_option()
-                .unwrap_or(NullBisEins::neu_unchecked(0.)),
-            stopp_zeit: value.stopp_zeit,
-            umdrehen_zeit: value.umdrehen_zeit.into_option().unwrap_or(Duration::from_secs(0)),
-            schalten_zeit: value.schalten_zeit,
-        }
     }
 }

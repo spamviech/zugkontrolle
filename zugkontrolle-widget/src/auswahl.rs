@@ -3,7 +3,6 @@
 use std::fmt::Debug;
 
 use iced::{Element, Renderer};
-use zugkontrolle_anschluss::de_serialisieren::Serialisiere as _;
 use zugkontrolle_argumente::I2cSettings;
 use zugkontrolle_gleis::id::AnyIdSteuerungSerialisiert;
 use zugkontrolle_gleis::{
