@@ -18,7 +18,7 @@ use zugkontrolle_gleis::{
         plan::{
             AktionGeschwindigkeit, AktionStreckenabschnitt, AnyAktionSchalten, LaufzeitIds, PlanIds,
         },
-        streckenabschnitt::Name as StreckenabschnittName,
+        streckenabschnitt::{Name as StreckenabschnittName, StreckenabschnittSerialisiert},
     },
     weiche::{
         dreiwege::{DreiwegeWeiche, DreiwegeWeicheUnit},
@@ -180,6 +180,17 @@ pub enum Nachricht {
         /// Der verwendete [`OutputAnschluss`](crate::anschluss::OutputAnschluss).
         OutputSerialisiert,
     ),
+    /// Antwort auf das Reservieren eines Streckenabschnitts.
+    StreckenabschnittHinzufügenAbgeschlossen {
+        /// Name des Streckenabschnitts.
+        name: StreckenabschnittName,
+        /// Angeforderte Konfiguration.
+        serialisiert: StreckenabschnittSerialisiert,
+        /// Zugeordnete Geschwindigkeit.
+        geschwindigkeit: Option<GeschwindigkeitName>,
+        /// Initialstatus oder Reservierungsfehler.
+        ergebnis: Result<zugkontrolle_modell::Status, String>,
+    },
     /// Lösche einen [`Streckenabschnitt`](crate::steuerung::streckenabschnitt::Streckenabschnitt).
     LöscheStreckenabschnitt(StreckenabschnittName),
     /// Setze den [`Streckenabschnitt`](crate::steuerung::streckenabschnitt::Streckenabschnitt) des
@@ -213,6 +224,15 @@ pub enum Nachricht {
     /// Hinzufügen einer neuen
     /// [`Geschwindigkeit`](crate::steuerung::geschwindigkeit::Geschwindigkeit).
     HinzufügenGeschwindigkeit(GeschwindigkeitName, GeschwindigkeitSerialisiert),
+    /// Antwort auf das Reservieren einer Geschwindigkeit.
+    GeschwindigkeitHinzufügenAbgeschlossen {
+        /// Name der Geschwindigkeit.
+        name: GeschwindigkeitName,
+        /// Angeforderte Konfiguration.
+        serialisiert: GeschwindigkeitSerialisiert,
+        /// Initialstatus oder Reservierungsfehler.
+        ergebnis: Result<zugkontrolle_modell::Status, String>,
+    },
     /// Löschen einer [`Geschwindigkeit`](crate::steuerung::geschwindigkeit::Geschwindigkeit).
     LöscheGeschwindigkeit(GeschwindigkeitName),
     /// Anpassen der Anschlüsse eines Gleises.

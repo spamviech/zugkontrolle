@@ -263,27 +263,28 @@ impl Zugkontrolle {
                     anschluss_definition,
                 );
             },
+            Nachricht::StreckenabschnittHinzufügenAbgeschlossen {
+                name,
+                serialisiert,
+                geschwindigkeit,
+                ergebnis,
+            } => self.streckenabschnitt_hinzufügen_abgeschlossen(
+                name,
+                serialisiert,
+                geschwindigkeit,
+                ergebnis,
+            ),
             Nachricht::LöscheStreckenabschnitt(streckenabschnitt_name) => {
                 command = self.streckenabschnitt_löschen(&streckenabschnitt_name);
             },
-            Nachricht::SetzeStreckenabschnitt(any_id) => {
-                self.gleis_setzte_streckenabschnitt(any_id);
-            },
+            Nachricht::SetzeStreckenabschnitt(id) => self.gleis_setzte_streckenabschnitt(id),
             Nachricht::StreckenabschnittFestlegen(festlegen) => {
                 self.streckenabschnitt_festlegen(festlegen);
             },
-            Nachricht::ZeigeDateiDialog(dialog) => {
-                command = datei_dialog_task(dialog);
-            },
-            Nachricht::Speichern(pfad) => {
-                command = self.speichern(pfad);
-            },
-            Nachricht::EntferneSpeichernFarbe(nachricht_zeit) => {
-                self.entferne_speichern_farbe(nachricht_zeit);
-            },
-            Nachricht::Laden(pfad) => {
-                command = self.laden(pfad);
-            },
+            Nachricht::ZeigeDateiDialog(dialog) => command = datei_dialog_task(dialog),
+            Nachricht::Speichern(pfad) => command = self.speichern(pfad),
+            Nachricht::EntferneSpeichernFarbe(zeit) => self.entferne_speichern_farbe(zeit),
+            Nachricht::Laden(pfad) => command = self.laden(pfad),
             Nachricht::LadenAbgeschlossen { pfad, ergebnis } => {
                 self.laden_abgeschlossen(&pfad, ergebnis);
             },
@@ -292,6 +293,9 @@ impl Zugkontrolle {
             },
             Nachricht::HinzufügenGeschwindigkeit(name, geschwindigkeit_save) => {
                 command = self.geschwindigkeit_hinzufügen(name, geschwindigkeit_save);
+            },
+            Nachricht::GeschwindigkeitHinzufügenAbgeschlossen { name, serialisiert, ergebnis } => {
+                self.geschwindigkeit_hinzufügen_abgeschlossen(name, serialisiert, ergebnis);
             },
             Nachricht::LöscheGeschwindigkeit(name) => {
                 command = self.geschwindigkeit_entfernen(&name);
@@ -311,9 +315,7 @@ impl Zugkontrolle {
             Nachricht::GleiseZustandAktualisieren(nachricht) => {
                 self.gleise_zustand_aktualisieren(nachricht);
             },
-            Nachricht::Modell(ereignis) => {
-                self.gleise.modell_ereignis(&ereignis);
-            },
+            Nachricht::Modell(ereignis) => self.gleise.modell_ereignis(&ereignis),
             Nachricht::Thema(thema) => self.setze_thema(thema),
             Nachricht::AuswahlFenster(auswahl_zustand) => {
                 self.aktualisiere_auswahlzustand(auswahl_zustand);
