@@ -15,6 +15,9 @@ use super::{
     StreckenabschnittName, Timer, WeicheBefehl, WeicheSender,
 };
 
+#[cfg(test)]
+mod test;
+
 /// Ergebnis eines Plans mit dem Index der fehlgeschlagenen Aktion.
 type PlanErgebnis = Result<(), (usize, AktionsFehler)>;
 
@@ -267,7 +270,3 @@ pub(super) fn plan_ausführen(
         Ok(())
     })
 }
-
-#[cfg(test)]
-#[path = "aktionen/test.rs"]
-mod test;

@@ -51,22 +51,21 @@ use zugkontrolle_gleis::{
     },
 };
 
-#[path = "modell/aktionen.rs"]
+use crate::{
+    geräte::{
+        starte_geschwindigkeit_task, starte_kontakt_task, starte_streckenabschnitt_task,
+        starte_weiche_task,
+    },
+    lebenszyklus::modell_schleife,
+};
+
 pub mod aktionen;
-#[path = "modell/lebenszyklus.rs"]
+#[path = "geräte.rs"]
+pub mod geräte;
 pub mod lebenszyklus;
 
 #[cfg(test)]
-#[path = "modell/test.rs"]
 mod test;
-
-use lebenszyklus::modell_schleife;
-#[path = "modell/geräte.rs"]
-mod geräte;
-use geräte::{
-    starte_geschwindigkeit_task, starte_kontakt_task, starte_streckenabschnitt_task,
-    starte_weiche_task,
-};
 
 /// Antwort auf einen [`Befehl`] oder Geräte-Befehl.
 pub struct Antwort<T> {

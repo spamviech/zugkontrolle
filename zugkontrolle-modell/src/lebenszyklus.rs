@@ -23,6 +23,9 @@ use super::{
 };
 use zugkontrolle_gleis::steuerung::kontakt::MitKontakt as _;
 
+#[cfg(test)]
+mod test;
+
 /// Wandle einen Aktionsfehler für die Meldung an die GUI um.
 fn ausführung_fehler(fehler: AktionsFehler, index: usize) -> AusführungsFehler {
     match fehler {
@@ -909,7 +912,3 @@ pub(super) async fn modell_schleife<Nachricht>(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "lebenszyklus/test.rs"]
-mod test;
