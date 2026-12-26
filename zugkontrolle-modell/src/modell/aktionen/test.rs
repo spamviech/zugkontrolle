@@ -4,8 +4,10 @@ use std::{future::Future, rc::Rc, time::Duration};
 
 use crate::*;
 
+use smol::future::or;
 use zugkontrolle_gleis::{
-    steuerung::streckenabschnitt, weiche::gerade::Richtung as WeichenRichtung,
+    steuerung::streckenabschnitt,
+    weiche::gerade::{Richtung as WeichenRichtung, Weiche as GeradeWeicheGleis},
 };
 use zugkontrolle_id::GleisId;
 
@@ -47,8 +49,8 @@ fn plan_ausführung_meldet_ende() {
         .expect("Plan-Befehl gesendet");
     assert!(matches!(
         smol::block_on(async {
-            smol::future::or(async { Some(gui_empfänger.recv().await) }, async {
-                Timer::after(Duration::from_secs(1)).await;
+            or(async { Some(gui_empfänger.recv().await) }, async {
+                let _ = Timer::after(Duration::from_secs(1)).await;
                 None
             }).await.expect("Zeitüberschreitung")
         }),
@@ -74,8 +76,8 @@ fn plan_abbrechen_meldet_abbruch() {
     modell.try_send(Befehl::Abbrechen(id)).expect("Abbrechen-Befehl gesendet");
     assert!(matches!(
         smol::block_on(async {
-            smol::future::or(async { Some(gui_empfänger.recv().await) }, async {
-                Timer::after(Duration::from_secs(1)).await;
+            or(async { Some(gui_empfänger.recv().await) }, async {
+                let _ = Timer::after(Duration::from_secs(1)).await;
                 None
             }).await.expect("Zeitüberschreitung")
         }),
@@ -89,7 +91,7 @@ fn plan_abbrechen_meldet_abbruch() {
 #[test]
 fn gleis_entfernt_fehler() {
     let _sperre = sperre_pins();
-    let id = GleisId::<zugkontrolle_gleis::weiche::gerade::Weiche>::neu().expect("Weichen-Id");
+    let id = GleisId::<GeradeWeicheGleis>::neu().expect("Weichen-Id");
     let aktion = AktionEnum::Schalten(AnyAktionSchalten::SchalteGerade(AktionSchalten {
         weiche: GeradeWeicheId::Weiche(id),
         richtung: WeichenRichtung::Kurve,
@@ -146,7 +148,7 @@ fn plan_endlosschleife_abbrechen() {
             })
             .detach();
         let task = task_executor.spawn(plan_ausführen(plan, einstellungen(), registry_handle));
-        Timer::after(Duration::from_millis(5)).await;
+        let _ = Timer::after(Duration::from_millis(5)).await;
         drop(task);
     }));
 }

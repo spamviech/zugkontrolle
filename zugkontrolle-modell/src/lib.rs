@@ -9,6 +9,7 @@ use std::{
     fmt::{self, Debug, Formatter},
     future::Future,
     pin::Pin,
+    rc::Rc,
     sync::Arc,
     thread::{self, JoinHandle},
     time::Duration,
@@ -43,6 +44,10 @@ use zugkontrolle_gleis::{
         },
         weiche::Name as WeicheName,
         weiche::{MitRichtung, Steuerung as WeichenSteuerung, Weiche, WeicheSerialisiert},
+    },
+    weiche::{
+        dreiwege::Richtung as DreiwegeWeichenRichtung, gerade::Richtung as GeradeWeichenRichtung,
+        kurve::Richtung as KurvenWeichenRichtung,
     },
 };
 
@@ -123,20 +128,47 @@ pub enum AusführungsFehler {
     /// Eine Aktion wurde abgebrochen.
     Abgebrochen,
     /// Eine Plan-Aktion ist fehlgeschlagen.
-    Aktion { index: usize, fehler: String },
+    Aktion {
+        /// Index der fehlgeschlagenen Aktion im Plan.
+        index: usize,
+        /// Fehlermeldung des Geräts.
+        fehler: String,
+    },
 }
 
 /// Kopierter Anzeigestatus eines Geräts.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Status {
     /// Aktuelle Geschwindigkeit und Fahrtrichtung.
-    Geschwindigkeit { name: GeschwindigkeitName, wert: u8, fahrtrichtung: Option<Fahrtrichtung> },
+    Geschwindigkeit {
+        /// Name der Geschwindigkeitssteuerung.
+        name: GeschwindigkeitName,
+        /// Eingestellter Geschwindigkeitswert.
+        wert: u8,
+        /// Eingestellte Fahrtrichtung, sofern bekannt.
+        fahrtrichtung: Option<Fahrtrichtung>,
+    },
     /// Aktueller Stromzustand eines Streckenabschnitts.
-    Streckenabschnitt { name: StreckenabschnittName, fließend: bool },
+    Streckenabschnitt {
+        /// Name des Streckenabschnitts.
+        name: StreckenabschnittName,
+        /// Ob der Strom eingeschaltet ist.
+        fließend: bool,
+    },
     /// Aktuelle Richtung einer Weiche.
-    Weiche { name: WeicheName, richtung: Option<WeichenStatusRichtung> },
+    Weiche {
+        /// Name der Weiche.
+        name: WeicheName,
+        /// Aktuelle Richtung, sofern bekannt.
+        richtung: Option<WeichenStatusRichtung>,
+    },
     /// Aktuelles Level eines Kontakts.
-    Kontakt { name: String, level: Level },
+    Kontakt {
+        /// Name des Kontakts.
+        name: String,
+        /// Zuletzt gemeldetes elektrisches Level.
+        level: Level,
+    },
 }
 
 /// Vom Modell an die GUI gesendetes Ereignis.
@@ -145,7 +177,12 @@ pub enum Ereignis {
     /// Eine Gerätestatus-Kopie hat sich geändert.
     Status(Status),
     /// Eine laufende Aktion oder ein laufender Plan ist beendet.
-    AusführungBeendet { id: AusführungsId, ergebnis: Result<(), AusführungsFehler> },
+    AusführungBeendet {
+        /// Kennung der beendeten Ausführung.
+        id: AusführungsId,
+        /// Ergebnis oder Abbruch der Ausführung.
+        ergebnis: Result<(), AusführungsFehler>,
+    },
 }
 
 /// Hardware-Steuerungen, die beim Laden eines gespeicherten Zustands reserviert werden.
@@ -173,24 +210,43 @@ pub struct LadenErgebnis {
 pub enum Befehl {
     /// Eine neue Geschwindigkeit hinzufügen.
     GeschwindigkeitHinzufügen {
+        /// Name der Geschwindigkeitssteuerung.
         name: GeschwindigkeitName,
+        /// Zu reservierende Steuerung.
         serialisiert: GeschwindigkeitSerialisiert,
+        /// Initialstatus oder Reservierungsfehler.
         antwort: Antwort<Result<Status, String>>,
     },
     /// Eine Geschwindigkeit entfernen.
-    GeschwindigkeitEntfernen { name: GeschwindigkeitName, antwort: Antwort<Result<(), String>> },
+    GeschwindigkeitEntfernen {
+        /// Name der zu entfernenden Steuerung.
+        name: GeschwindigkeitName,
+        /// Ergebnis des Entfernens.
+        antwort: Antwort<Result<(), String>>,
+    },
     /// Einen neuen Streckenabschnitt hinzufügen.
     StreckenabschnittHinzufügen {
+        /// Name des Streckenabschnitts.
         name: StreckenabschnittName,
+        /// Zu reservierende Steuerung.
         serialisiert: StreckenabschnittSerialisiert,
+        /// Optionale Zuordnung zu einer Geschwindigkeitssteuerung.
         geschwindigkeit: Option<GeschwindigkeitName>,
+        /// Initialstatus oder Reservierungsfehler.
         antwort: Antwort<Result<Status, String>>,
     },
     /// Einen Streckenabschnitt entfernen.
-    StreckenabschnittEntfernen { name: StreckenabschnittName, antwort: Antwort<Result<(), String>> },
+    StreckenabschnittEntfernen {
+        /// Name des zu entfernenden Streckenabschnitts.
+        name: StreckenabschnittName,
+        /// Ergebnis des Entfernens.
+        antwort: Antwort<Result<(), String>>,
+    },
     /// Die Steuerung eines Gleises anpassen oder entfernen.
     GleisSteuerung {
+        /// Gleis-Id und neue Steuerung beziehungsweise Anforderung zum Entfernen.
         gleis: AnyIdSteuerungSerialisiert,
+        /// Initialstatus, sofern eine Steuerung vorhanden ist, oder ein Fehler.
         antwort: Antwort<Result<Option<Status>, String>>,
     },
     /// Ersetze sämtliche registrierten Steuerungen durch den geladenen Zustand.
@@ -201,9 +257,23 @@ pub enum Befehl {
         antwort: Antwort<LadenErgebnis>,
     },
     /// Eine einzelne Id-basierte Aktion ausführen.
-    AktionAusführen { id: AusführungsId, aktion: AktionMitIds, einstellungen: Einstellungen },
+    AktionAusführen {
+        /// Kennung für Abschlussmeldung oder Abbruch.
+        id: AusführungsId,
+        /// Auszuführende Aktion.
+        aktion: AktionMitIds,
+        /// Einstellungen für die Ausführung.
+        einstellungen: Einstellungen,
+    },
     /// Einen Id-basierten Plan ausführen.
-    PlanAusführen { id: AusführungsId, plan: PlanMitIds, einstellungen: Einstellungen },
+    PlanAusführen {
+        /// Kennung für Abschlussmeldung oder Abbruch.
+        id: AusführungsId,
+        /// Auszuführender Plan.
+        plan: PlanMitIds,
+        /// Einstellungen für die Ausführung.
+        einstellungen: Einstellungen,
+    },
     /// Eine laufende Aktion oder einen laufenden Plan abbrechen.
     Abbrechen(AusführungsId),
 }
@@ -212,7 +282,21 @@ impl Debug for Befehl {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Befehl::Abbrechen(id) => formatter.debug_tuple("Abbrechen").field(id).finish(),
-            _ => formatter.write_str("Befehl(..)"),
+            Befehl::GeschwindigkeitHinzufügen { name: _, serialisiert: _, antwort: _ }
+            | Befehl::GeschwindigkeitEntfernen { name: _, antwort: _ }
+            | Befehl::StreckenabschnittHinzufügen {
+                name: _,
+                serialisiert: _,
+                geschwindigkeit: _,
+                antwort: _,
+            }
+            | Befehl::StreckenabschnittEntfernen { name: _, antwort: _ }
+            | Befehl::GleisSteuerung { gleis: _, antwort: _ }
+            | Befehl::Laden { daten: _, antwort: _ }
+            | Befehl::AktionAusführen { id: _, aktion: _, einstellungen: _ }
+            | Befehl::PlanAusführen { id: _, plan: _, einstellungen: _ } => {
+                formatter.write_str("Befehl(..)")
+            },
         }
     }
 }
@@ -221,26 +305,52 @@ impl Debug for Befehl {
 #[derive(Debug)]
 pub enum GeschwindigkeitBefehl {
     /// Geschwindigkeit einstellen.
-    Setzen { wert: u8, einstellungen: Einstellungen, antwort: Antwort<Result<(), String>> },
+    Setzen {
+        /// Gewünschter Geschwindigkeitswert.
+        wert: u8,
+        /// Einstellungen für die Geschwindigkeitssteuerung.
+        einstellungen: Einstellungen,
+        /// Ergebnis des Einstellens.
+        antwort: Antwort<Result<(), String>>,
+    },
     /// Fahrtrichtung umdrehen.
-    Umdrehen { einstellungen: Einstellungen, antwort: Antwort<Result<(), String>> },
+    Umdrehen {
+        /// Einstellungen und Wartezeiten für den Richtungswechsel.
+        einstellungen: Einstellungen,
+        /// Ergebnis des Richtungswechsels.
+        antwort: Antwort<Result<(), String>>,
+    },
     /// Fahrtrichtung einstellen.
     Fahrtrichtung {
+        /// Gewünschte Fahrtrichtung.
         neu: Fahrtrichtung,
+        /// Einstellungen und Wartezeiten für den Richtungswechsel.
         einstellungen: Einstellungen,
+        /// Ergebnis des Einstellens.
         antwort: Antwort<Result<(), String>>,
     },
     /// Gerät aus der Queue entnehmen.
-    Entnehmen { antwort: Antwort<Geschwindigkeit> },
+    Entnehmen {
+        /// Antwortkanal für das entnommene Gerät.
+        antwort: Antwort<Geschwindigkeit>,
+    },
 }
 
 /// Befehle an einen Geräte-Task eines Streckenabschnitts.
 #[derive(Debug)]
 pub enum StreckenabschnittBefehl {
     /// Stromzustand einstellen.
-    Strom { fließend: bool, antwort: Antwort<Result<(), String>> },
+    Strom {
+        /// Ob der Strom eingeschaltet werden soll.
+        fließend: bool,
+        /// Ergebnis des Schaltvorgangs.
+        antwort: Antwort<Result<(), String>>,
+    },
     /// Gerät aus der Queue entnehmen.
-    Entnehmen { antwort: Antwort<Streckenabschnitt> },
+    Entnehmen {
+        /// Antwortkanal für das entnommene Gerät.
+        antwort: Antwort<Streckenabschnitt>,
+    },
 }
 
 /// Befehle an einen Geräte-Task einer Weiche.
@@ -266,19 +376,28 @@ pub enum WeicheBefehl<R, W> {
 #[derive(Debug)]
 pub enum KontaktBefehl {
     /// Auf einen passenden Trigger warten.
-    Warten { antwort: Antwort<Level> },
+    Warten {
+        /// Antwortkanal für das auslösende Level.
+        antwort: Antwort<Level>,
+    },
     /// Interrupt hat ein neues Level gemeldet.
     Ausgelöst(Level),
     /// Kontakt aus der Queue entnehmen.
-    Entnehmen { antwort: Antwort<Kontakt> },
+    Entnehmen {
+        /// Antwortkanal für den entnommenen Kontakt.
+        antwort: Antwort<Kontakt>,
+    },
 }
 
 /// Registry für Geräte-Sender. Die Einträge besitzen keine Gerätehandles.
 #[derive(Debug)]
 enum WeicheSender {
-    Gerade(Sender<WeicheBefehl<zugkontrolle_gleis::weiche::gerade::Richtung, GeradeWeiche>>),
-    Kurve(Sender<WeicheBefehl<zugkontrolle_gleis::weiche::kurve::Richtung, KurvenWeiche>>),
-    Dreiwege(Sender<WeicheBefehl<zugkontrolle_gleis::weiche::dreiwege::Richtung, DreiwegeWeiche>>),
+    /// Sender für eine gerade Weiche.
+    Gerade(Sender<WeicheBefehl<GeradeWeichenRichtung, GeradeWeiche>>),
+    /// Sender für eine Kurvenweiche.
+    Kurve(Sender<WeicheBefehl<KurvenWeichenRichtung, KurvenWeiche>>),
+    /// Sender für eine Dreiwegeweiche.
+    Dreiwege(Sender<WeicheBefehl<DreiwegeWeichenRichtung, DreiwegeWeiche>>),
 }
 
 /// Vom Modell-Thread verwaltete Befehls-Sender der Geräte.
@@ -299,11 +418,11 @@ struct Registry {
 pub(crate) type RegistryOperation = Box<dyn FnOnce(&mut Registry) + 'static>;
 
 /// Nachricht an den Registry-Eigentümer.
-pub(crate) struct RegistryRequest(pub(crate) RegistryOperation);
+pub(crate) struct RegistryRequest(RegistryOperation);
 
 /// Asynchroner Zugriff auf die von der Modell-Schleife besessene Registry.
 #[derive(Clone)]
-pub(crate) struct RegistryHandle(pub(crate) Sender<RegistryRequest>);
+pub(crate) struct RegistryHandle(Sender<RegistryRequest>);
 
 impl RegistryHandle {
     /// Führe eine kurze synchrone Operation im Eigentümer-Thread aus.
@@ -389,12 +508,12 @@ impl Modell {
         let thread = thread::Builder::new()
             .name("modell-thread".to_owned())
             .spawn(move || {
-                let executor = Arc::new(LocalExecutor::new());
+                let executor = Rc::new(LocalExecutor::new());
                 smol::block_on(executor.run(modell_schleife(
                     receiver,
                     lager,
                     gui_sender,
-                    Arc::clone(&executor),
+                    Rc::clone(&executor),
                 )));
             })
             .expect("Modell-Thread konnte nicht gestartet werden");

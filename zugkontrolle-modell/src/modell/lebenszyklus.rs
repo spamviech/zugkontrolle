@@ -1,6 +1,6 @@
 //! Lebenszyklus von Geräten und die Befehls-Dispatcher-Schleife.
 
-use std::mem;
+use std::{fmt::Write as _, mem};
 
 use smol::future::race;
 use zugkontrolle_anschluss::OutputAnschluss;
@@ -10,14 +10,15 @@ use super::aktionen::{aktion_ausführen, plan_ausführen};
 #[cfg(test)]
 use super::geräte::kontakt_task;
 use super::{
-    AktionsFehler, Anschlüsse, Antwort, AnyId, AnyIdSteuerungSerialisiert, Arc, AusführungsFehler,
-    AusführungsId, Befehl, Debug, Ereignis, Ergebnis, Fließend, Future, GeschwindigkeitBefehl,
-    GeschwindigkeitName, GeschwindigkeitSerialisiert, HashMap, Kontakt, KontaktBefehl,
-    KontaktSerialisiert, LadenDaten, LadenErgebnis, Lager, Level, LocalExecutor, MitRichtung,
-    Registry, RegistryHandle, Reserviere, RwLock, Sender, Serialisiere, Status,
-    StreckenabschnittBefehl, StreckenabschnittName, StreckenabschnittSerialisiert, Weiche,
-    WeicheBefehl, WeicheSender, WeicheSerialisiert, WeichenStatusRichtung, WeichenSteuerung,
-    channel, starte_geschwindigkeit_task, starte_kontakt_task, starte_streckenabschnitt_task,
+    AktionMitIds, AktionsFehler, Anschlüsse, Antwort, AnyId, AnyIdSteuerungSerialisiert, Arc,
+    AusführungsFehler, AusführungsId, Befehl, Debug, Einstellungen, Ereignis, Ergebnis, Fließend,
+    Future, GeschwindigkeitBefehl, GeschwindigkeitName, GeschwindigkeitSerialisiert, HashMap,
+    Kontakt, KontaktBefehl, KontaktSerialisiert, LadenDaten, LadenErgebnis, Lager, Level,
+    LocalExecutor, MitRichtung, PlanMitIds, Rc, Registry, RegistryHandle, RegistryRequest,
+    Reserviere, RwLock, Sender, Serialisiere, Status, StreckenabschnittBefehl,
+    StreckenabschnittName, StreckenabschnittSerialisiert, Weiche, WeicheBefehl, WeicheSender,
+    WeicheSerialisiert, WeichenStatusRichtung, WeichenSteuerung, channel,
+    starte_geschwindigkeit_task, starte_kontakt_task, starte_streckenabschnitt_task,
     starte_weiche_task,
 };
 use zugkontrolle_gleis::steuerung::kontakt::MitKontakt as _;
@@ -29,6 +30,37 @@ fn ausführung_fehler(fehler: AktionsFehler, index: usize) -> AusführungsFehler
         AktionsFehler::GleisNichtGefunden => AusführungsFehler::GleisNichtGefunden,
         AktionsFehler::Gerät(fehler) => AusführungsFehler::Aktion { index, fehler },
     }
+}
+
+/// Ergänze die Fehler einer fehlgeschlagenen Wiederherstellung.
+#[expect(
+    clippy::use_debug,
+    reason = "Die Liste der Reservierungsfehler hat keine Display-Implementierung."
+)]
+fn wiederherstellungsfehler_anhängen(meldung: &mut String, fehler: &impl Debug) {
+    let _ = write!(meldung, "; Wiederherstellen fehlgeschlagen: {fehler:?}");
+}
+
+/// Führe eine einzelne Aktion aus und wandle ihren Fehler für die GUI um.
+async fn einzelaktion_ausführen(
+    aktion: AktionMitIds,
+    einstellungen: Einstellungen,
+    registry: RegistryHandle,
+) -> Result<(), AusführungsFehler> {
+    aktion_ausführen(aktion, einstellungen, registry)
+        .await
+        .map_err(|fehler| ausführung_fehler(fehler, 0))
+}
+
+/// Führe einen Plan aus und wandle seinen Fehler für die GUI um.
+async fn plan_ausführung(
+    plan: PlanMitIds,
+    einstellungen: Einstellungen,
+    registry: RegistryHandle,
+) -> Result<(), AusführungsFehler> {
+    plan_ausführen(plan, einstellungen, registry)
+        .await
+        .map_err(|(index, fehler)| ausführung_fehler(fehler, index))
 }
 
 /// Starte eine Aktion oder einen Plan und melde das Ergebnis nach Abschluss.
@@ -58,18 +90,18 @@ async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
     antwort: Antwort<Result<Status, String>>,
     registry: RegistryHandle,
     lager: Arc<RwLock<Lager>>,
-    executor: Arc<LocalExecutor<'static>>,
+    executor: Rc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) {
     let alt = registry
         .with({
             let key = name.clone();
-            move |registry| registry.geschwindigkeiten.remove(&key)
+            move |einträge| einträge.geschwindigkeiten.remove(&key)
         })
         .await
         .unwrap_or_default();
     let mut alt_serialisiert = None;
-    let anschlüsse = if let Some(sender) = alt {
+    let alte_anschlüsse = if let Some(sender) = alt {
         let (empfänger, entnehmen) = Antwort::neu();
         if sender.send(GeschwindigkeitBefehl::Entnehmen { antwort: entnehmen }).await.is_ok()
             && let Ok(gerät) = empfänger.recv().await
@@ -82,7 +114,7 @@ async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
     } else {
         Anschlüsse::default()
     };
-    let reserviert = serialisiert.reserviere(&mut lager.write(), anschlüsse, (), &(), &mut ());
+    let reserviert = serialisiert.reserviere(&mut lager.write(), alte_anschlüsse, (), &(), &mut ());
     let ergebnis = match reserviert {
         Ergebnis::Wert { anschluss, anschlüsse: _ }
         | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
@@ -96,7 +128,7 @@ async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
             let _ = registry
                 .with({
                     let key = name.clone();
-                    move |registry| registry.geschwindigkeiten.insert(key, sender)
+                    move |einträge| einträge.geschwindigkeiten.insert(key, sender)
                 })
                 .await
                 .unwrap_or_default();
@@ -119,13 +151,13 @@ async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
                         let _ = registry
                             .with({
                                 let key = name.clone();
-                                move |registry| registry.geschwindigkeiten.insert(key, sender)
+                                move |einträge| einträge.geschwindigkeiten.insert(key, sender)
                             })
                             .await
                             .unwrap_or_default();
                     },
-                    Ergebnis::Fehler { fehler, anschlüsse: _ } => {
-                        meldung.push_str(&format!("; Wiederherstellen fehlgeschlagen: {fehler:?}"));
+                    Ergebnis::Fehler { fehler: wiederherstellungsfehler, anschlüsse: _ } => {
+                        wiederherstellungsfehler_anhängen(&mut meldung, &wiederherstellungsfehler);
                     },
                 }
             }
@@ -144,7 +176,7 @@ async fn geschwindigkeit_entfernen(
     let sender = registry
         .with({
             let key = name.clone();
-            move |registry| registry.geschwindigkeiten.remove(&key)
+            move |einträge| einträge.geschwindigkeiten.remove(&key)
         })
         .await
         .unwrap_or_default();
@@ -163,18 +195,18 @@ async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
     antwort: Antwort<Result<Status, String>>,
     registry: RegistryHandle,
     lager: Arc<RwLock<Lager>>,
-    executor: Arc<LocalExecutor<'static>>,
+    executor: Rc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) {
     let alt = registry
         .with({
             let key = name.clone();
-            move |registry| registry.streckenabschnitte.remove(&key)
+            move |einträge| einträge.streckenabschnitte.remove(&key)
         })
         .await
         .unwrap_or_default();
     let mut alt_serialisiert = None;
-    let anschlüsse = if let Some(sender) = alt {
+    let alte_anschlüsse = if let Some(sender) = alt {
         let (empfänger, entnehmen) = Antwort::neu();
         if sender.send(StreckenabschnittBefehl::Entnehmen { antwort: entnehmen }).await.is_ok()
             && let Ok(gerät) = empfänger.recv().await
@@ -187,7 +219,7 @@ async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
     } else {
         Anschlüsse::default()
     };
-    let reserviert = serialisiert.reserviere(&mut lager.write(), anschlüsse, (), &(), &mut ());
+    let reserviert = serialisiert.reserviere(&mut lager.write(), alte_anschlüsse, (), &(), &mut ());
     let ergebnis = match reserviert {
         Ergebnis::Wert { anschluss, anschlüsse: _ }
         | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
@@ -204,7 +236,7 @@ async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
             let _ = registry
                 .with({
                     let key = name.clone();
-                    move |registry| registry.streckenabschnitte.insert(key, sender)
+                    move |einträge| einträge.streckenabschnitte.insert(key, sender)
                 })
                 .await
                 .unwrap_or_default();
@@ -227,13 +259,13 @@ async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
                         let _ = registry
                             .with({
                                 let key = name.clone();
-                                move |registry| registry.streckenabschnitte.insert(key, sender)
+                                move |einträge| einträge.streckenabschnitte.insert(key, sender)
                             })
                             .await
                             .unwrap_or_default();
                     },
-                    Ergebnis::Fehler { fehler, anschlüsse: _ } => {
-                        meldung.push_str(&format!("; Wiederherstellen fehlgeschlagen: {fehler:?}"));
+                    Ergebnis::Fehler { fehler: wiederherstellungsfehler, anschlüsse: _ } => {
+                        wiederherstellungsfehler_anhängen(&mut meldung, &wiederherstellungsfehler);
                     },
                 }
             }
@@ -252,7 +284,7 @@ async fn streckenabschnitt_entfernen(
     let sender = registry
         .with({
             let key = name.clone();
-            move |registry| registry.streckenabschnitte.remove(&key)
+            move |einträge| einträge.streckenabschnitte.remove(&key)
         })
         .await
         .unwrap_or_default();
@@ -270,18 +302,18 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
     serialisiert: Option<KontaktSerialisiert>,
     registry: RegistryHandle,
     lager: Arc<RwLock<Lager>>,
-    executor: Arc<LocalExecutor<'static>>,
+    executor: Rc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) -> Result<Option<Status>, String> {
     let alt = registry
         .with({
             let key = id.clone();
-            move |registry| registry.kontakte.remove(&key)
+            move |einträge| einträge.kontakte.remove(&key)
         })
         .await
         .unwrap_or_default();
     let mut alt_serialisiert = None;
-    let anschlüsse = if let Some(sender) = alt {
+    let alte_anschlüsse = if let Some(sender) = alt {
         let (empfänger, entnehmen) = Antwort::neu();
         sender
             .send(KontaktBefehl::Entnehmen { antwort: entnehmen })
@@ -304,7 +336,7 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
     let (kontakt_sender, kontakt_empfänger) = channel::unbounded();
     let (level_sender, level_empfänger) = channel::unbounded();
     let reserviert: Ergebnis<Kontakt> =
-        serialisiert.reserviere(&mut lager.write(), anschlüsse, level_sender, &(), &mut ());
+        serialisiert.reserviere(&mut lager.write(), alte_anschlüsse, level_sender, &(), &mut ());
     match reserviert {
         Ergebnis::Wert { anschluss, anschlüsse: _ }
         | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
@@ -322,7 +354,7 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
             let _ = registry
                 .with({
                     let key = id.clone();
-                    move |registry| registry.kontakte.insert(key, kontakt_sender)
+                    move |einträge| einträge.kontakte.insert(key, kontakt_sender)
                 })
                 .await
                 .unwrap_or_default();
@@ -352,12 +384,12 @@ async fn kontakt_steuerung_aktualisieren<Nachricht: From<Ereignis> + 'static>(
                         );
                         let key = id.clone();
                         let _ = registry
-                            .with(move |registry| registry.kontakte.insert(key, alt_kontakt_sender))
+                            .with(move |einträge| einträge.kontakte.insert(key, alt_kontakt_sender))
                             .await
                             .unwrap_or_default();
                     },
-                    Ergebnis::Fehler { fehler, anschlüsse: _ } => {
-                        meldung.push_str(&format!("; Wiederherstellen fehlgeschlagen: {fehler:?}"));
+                    Ergebnis::Fehler { fehler: wiederherstellungsfehler, anschlüsse: _ } => {
+                        wiederherstellungsfehler_anhängen(&mut meldung, &wiederherstellungsfehler);
                     },
                 }
             }
@@ -371,7 +403,7 @@ async fn weiche_steuerung_aktualisieren<Nachricht, T, R, A, Serialisiert>(
     serialisiert: Option<WeicheSerialisiert<T, Serialisiert>>,
     alt: Option<Sender<WeicheBefehl<R, Weiche<T, A>>>>,
     lager: Arc<RwLock<Lager>>,
-    executor: Arc<LocalExecutor<'static>>,
+    executor: Rc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) -> Result<
     Option<(Status, Sender<WeicheBefehl<R, Weiche<T, A>>>)>,
@@ -385,7 +417,7 @@ where
     Serialisiert: Clone + Reserviere<A, MoveArg = (), RefArg = (), MutRefArg = ()>,
 {
     let mut alt_serialisiert = None;
-    let anschlüsse = if let Some(sender) = alt {
+    let alte_anschlüsse = if let Some(sender) = alt {
         let (empfänger, entnehmen) = Antwort::neu();
         sender
             .send(WeicheBefehl::Entnehmen { antwort: entnehmen })
@@ -406,7 +438,7 @@ where
     };
     let name = serialisiert.name.clone();
     let status_richtung = serialisiert.richtung.aktuelle_richtung().map(Into::into);
-    let reserviert = serialisiert.reserviere(&mut lager.write(), anschlüsse, (), &(), &mut ());
+    let reserviert = serialisiert.reserviere(&mut lager.write(), alte_anschlüsse, (), &(), &mut ());
     match reserviert {
         Ergebnis::Wert { anschluss, anschlüsse: _ }
         | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
@@ -429,8 +461,8 @@ where
                         );
                         return Err((meldung, Some(sender)));
                     },
-                    Ergebnis::Fehler { fehler, anschlüsse: _ } => {
-                        meldung.push_str(&format!("; Wiederherstellen fehlgeschlagen: {fehler:?}"));
+                    Ergebnis::Fehler { fehler: wiederherstellungsfehler, anschlüsse: _ } => {
+                        wiederherstellungsfehler_anhängen(&mut meldung, &wiederherstellungsfehler);
                     },
                 }
             }
@@ -503,7 +535,7 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
     antwort: Antwort<LadenErgebnis>,
     registry: RegistryHandle,
     lager: Arc<RwLock<Lager>>,
-    executor: Arc<LocalExecutor<'static>>,
+    executor: Rc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) {
     hardware_entnehmen(&registry).await;
@@ -517,7 +549,7 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
             geräte_antwort,
             registry.clone(),
             Arc::clone(&lager),
-            Arc::clone(&executor),
+            Rc::clone(&executor),
             gui_sender.clone(),
         )
         .await;
@@ -535,7 +567,7 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
             geräte_antwort,
             registry.clone(),
             Arc::clone(&lager),
-            Arc::clone(&executor),
+            Rc::clone(&executor),
             gui_sender.clone(),
         )
         .await;
@@ -554,7 +586,7 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
             geräte_antwort,
             registry.clone(),
             Arc::clone(&lager),
-            Arc::clone(&executor),
+            Rc::clone(&executor),
             gui_sender.clone(),
         )
         .await;
@@ -568,76 +600,77 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
     let _ = antwort.beantworten(ergebnis);
 }
 
+/// Aktualisiere eine Weiche und verwalte ihren typisierten Sender in der Registry.
+macro_rules! weiche_steuerung_verarbeiten {
+    ($id:expr, $serialisiert:expr, $typ:ident, $registry:ident, $lager:ident, $executor:ident, $gui_sender:ident) => {{
+        let gleis_id = AnyId::from($id);
+        let alt = match $registry
+            .with({
+                let key = gleis_id.clone();
+                move |registry| registry.weichen.remove(&key)
+            })
+            .await
+            .unwrap_or_default()
+        {
+            Some(WeicheSender::$typ(sender)) => Ok(Some(sender)),
+            None => Ok(None),
+            Some(anderer) => {
+                let key = gleis_id.clone();
+                let _ = $registry
+                    .with(move |registry| registry.weichen.insert(key, anderer))
+                    .await
+                    .unwrap_or_default();
+                Err("Unerwarteter Weichen-Typ in Registry".to_owned())
+            },
+        };
+        match alt {
+            Err(fehler) => Err(fehler),
+            Ok(alt) => match weiche_steuerung_aktualisieren(
+                $serialisiert,
+                alt,
+                Arc::clone(&$lager),
+                Rc::clone(&$executor),
+                $gui_sender.clone(),
+            )
+            .await
+            {
+                Ok(Some((status, sender))) => {
+                    let key = gleis_id.clone();
+                    let _ = $registry
+                        .with(move |registry| {
+                            registry.weichen.insert(key, WeicheSender::$typ(sender))
+                        })
+                        .await
+                        .unwrap_or_default();
+                    Ok(Some(status))
+                },
+                Ok(None) => Ok(None),
+                Err((fehler, wiederhergestellt)) => {
+                    if let Some(sender) = wiederhergestellt {
+                        let key = gleis_id.clone();
+                        let _ = $registry
+                            .with(move |registry| {
+                                registry.weichen.insert(key, WeicheSender::$typ(sender))
+                            })
+                            .await
+                            .unwrap_or_default();
+                    }
+                    Err(fehler)
+                },
+            },
+        }
+    }};
+}
+
 /// Aktualisiere die zu einem Gleis gehörende Kontakt- oder Weichensteuerung.
 async fn gleis_steuerung_verarbeiten<Nachricht: From<Ereignis> + 'static>(
     gleis: AnyIdSteuerungSerialisiert,
     antwort: Antwort<Result<Option<Status>, String>>,
     registry: RegistryHandle,
     lager: Arc<RwLock<Lager>>,
-    executor: Arc<LocalExecutor<'static>>,
+    executor: Rc<LocalExecutor<'static>>,
     gui_sender: Sender<Nachricht>,
 ) {
-    macro_rules! weiche_steuerung_verarbeiten {
-        ($id:expr, $serialisiert:expr, $typ:ident) => {{
-            let gleis_id = AnyId::from($id);
-            let alt = match registry
-                .with({
-                    let key = gleis_id.clone();
-                    move |registry| registry.weichen.remove(&key)
-                })
-                .await
-                .unwrap_or_default()
-            {
-                Some(WeicheSender::$typ(sender)) => Ok(Some(sender)),
-                None => Ok(None),
-                Some(anderer) => {
-                    let key = gleis_id.clone();
-                    let _ = registry
-                        .with(move |registry| registry.weichen.insert(key, anderer))
-                        .await
-                        .unwrap_or_default();
-                    Err("Unerwarteter Weichen-Typ in Registry".to_owned())
-                },
-            };
-            match alt {
-                Err(fehler) => Err(fehler),
-                Ok(alt) => match weiche_steuerung_aktualisieren(
-                    $serialisiert,
-                    alt,
-                    Arc::clone(&lager),
-                    Arc::clone(&executor),
-                    gui_sender.clone(),
-                )
-                .await
-                {
-                    Ok(Some((status, sender))) => {
-                        let key = gleis_id.clone();
-                        let _ = registry
-                            .with(move |registry| {
-                                registry.weichen.insert(key, WeicheSender::$typ(sender))
-                            })
-                            .await
-                            .unwrap_or_default();
-                        Ok(Some(status))
-                    },
-                    Ok(None) => Ok(None),
-                    Err((fehler, wiederhergestellt)) => {
-                        if let Some(sender) = wiederhergestellt {
-                            let key = gleis_id.clone();
-                            let _ = registry
-                                .with(move |registry| {
-                                    registry.weichen.insert(key, WeicheSender::$typ(sender))
-                                })
-                                .await
-                                .unwrap_or_default();
-                        }
-                        Err(fehler)
-                    },
-                },
-            }
-        }};
-    }
-
     let ergebnis = match gleis {
         AnyIdSteuerungSerialisiert::Gerade(id, serialisiert) => {
             kontakt_steuerung_aktualisieren(
@@ -662,39 +695,72 @@ async fn gleis_steuerung_verarbeiten<Nachricht: From<Ereignis> + 'static>(
             .await
         },
         AnyIdSteuerungSerialisiert::Weiche(id, serialisiert) => {
-            weiche_steuerung_verarbeiten!(id, serialisiert, Gerade)
+            weiche_steuerung_verarbeiten!(
+                id,
+                serialisiert,
+                Gerade,
+                registry,
+                lager,
+                executor,
+                gui_sender
+            )
         },
         AnyIdSteuerungSerialisiert::SKurvenWeiche(id, serialisiert) => {
-            weiche_steuerung_verarbeiten!(id, serialisiert, Gerade)
+            weiche_steuerung_verarbeiten!(
+                id,
+                serialisiert,
+                Gerade,
+                registry,
+                lager,
+                executor,
+                gui_sender
+            )
         },
         AnyIdSteuerungSerialisiert::Kreuzung(id, serialisiert) => {
-            weiche_steuerung_verarbeiten!(id, serialisiert, Gerade)
+            weiche_steuerung_verarbeiten!(
+                id,
+                serialisiert,
+                Gerade,
+                registry,
+                lager,
+                executor,
+                gui_sender
+            )
         },
         AnyIdSteuerungSerialisiert::KurvenWeiche(id, serialisiert) => {
-            weiche_steuerung_verarbeiten!(id, serialisiert, Kurve)
+            weiche_steuerung_verarbeiten!(
+                id,
+                serialisiert,
+                Kurve,
+                registry,
+                lager,
+                executor,
+                gui_sender
+            )
         },
         AnyIdSteuerungSerialisiert::DreiwegeWeiche(id, serialisiert) => {
-            weiche_steuerung_verarbeiten!(id, serialisiert, Dreiwege)
+            weiche_steuerung_verarbeiten!(
+                id,
+                serialisiert,
+                Dreiwege,
+                registry,
+                lager,
+                executor,
+                gui_sender
+            )
         },
     };
     let _ = antwort.beantworten(ergebnis);
 }
 
-/// Verarbeite Modellbefehle, Registry-Anfragen und abgeschlossene Ausführungen.
-pub(super) async fn modell_schleife<Nachricht>(
-    receiver: channel::Receiver<Befehl>,
-    lager: Arc<RwLock<Lager>>,
-    gui_sender: Sender<Nachricht>,
-    executor: Arc<LocalExecutor<'static>>,
-) where
-    Nachricht: From<Ereignis> + Send + 'static,
-{
-    let mut registry = Registry::default();
-    let mut tasks: HashMap<AusführungsId, smol::Task<()>> = HashMap::new();
-    let (registry_sender, registry_receiver) = channel::unbounded();
-    let registry_handle = RegistryHandle(registry_sender);
-    let (fertig_sender, fertig_empfänger) = channel::unbounded::<AusführungsId>();
-    let executor_spawn = executor;
+/// Verarbeite Registry-Anfragen und Abschlüsse bis zum nächsten Modellbefehl.
+async fn nächsten_befehl_empfangen(
+    receiver: &channel::Receiver<Befehl>,
+    fertig_empfänger: &channel::Receiver<AusführungsId>,
+    registry_receiver: &channel::Receiver<RegistryRequest>,
+    registry: &mut Registry,
+    tasks: &mut HashMap<AusführungsId, smol::Task<()>>,
+) -> Option<Befehl> {
     loop {
         let eingabe = race(async { either::Either::Left(receiver.recv().await) }, async {
             either::Either::Right(
@@ -705,22 +771,62 @@ pub(super) async fn modell_schleife<Nachricht>(
             )
         })
         .await;
-        let befehl = match eingabe {
-            either::Either::Left(Ok(befehl)) => befehl,
+        match eingabe {
+            either::Either::Left(Ok(befehl)) => return Some(befehl),
             either::Either::Left(Err(_))
             | either::Either::Right(either::Either::Left(Err(_)) | either::Either::Right(Err(_))) =>
             {
-                break;
+                return None;
             },
             either::Either::Right(either::Either::Left(Ok(id))) => {
                 let _ = tasks.remove(&id);
-                continue;
             },
             either::Either::Right(either::Either::Right(Ok(request))) => {
-                (request.0)(&mut registry);
-                continue;
+                (request.0)(registry);
             },
-        };
+        }
+    }
+}
+
+/// Brich eine laufende Ausführung ab und benachrichtige die GUI.
+fn ausführung_abbrechen<Nachricht: From<Ereignis>>(
+    id: AusführungsId,
+    tasks: &mut HashMap<AusführungsId, smol::Task<()>>,
+    gui_sender: &Sender<Nachricht>,
+) {
+    if let Some(task) = tasks.remove(&id) {
+        drop(task);
+        let _ = gui_sender.try_send(
+            Ereignis::AusführungBeendet { id, ergebnis: Err(AusführungsFehler::Abgebrochen) }
+                .into(),
+        );
+    }
+}
+
+/// Verarbeite Modellbefehle, Registry-Anfragen und abgeschlossene Ausführungen.
+pub(super) async fn modell_schleife<Nachricht>(
+    receiver: channel::Receiver<Befehl>,
+    lager: Arc<RwLock<Lager>>,
+    gui_sender: Sender<Nachricht>,
+    executor: Rc<LocalExecutor<'static>>,
+) where
+    Nachricht: From<Ereignis> + Send + 'static,
+{
+    let mut registry = Registry::default();
+    let mut tasks: HashMap<AusführungsId, smol::Task<()>> = HashMap::new();
+    let (registry_sender, registry_receiver) = channel::unbounded();
+    let registry_handle = RegistryHandle(registry_sender);
+    let (fertig_sender, fertig_empfänger) = channel::unbounded::<AusführungsId>();
+    let executor_spawn = executor;
+    while let Some(befehl) = nächsten_befehl_empfangen(
+        &receiver,
+        &fertig_empfänger,
+        &registry_receiver,
+        &mut registry,
+        &mut tasks,
+    )
+    .await
+    {
         match befehl {
             Befehl::GeschwindigkeitHinzufügen { name, serialisiert, antwort } => {
                 executor_spawn
@@ -730,16 +836,14 @@ pub(super) async fn modell_schleife<Nachricht>(
                         antwort,
                         registry_handle.clone(),
                         Arc::clone(&lager),
-                        Arc::clone(&executor_spawn),
+                        Rc::clone(&executor_spawn),
                         gui_sender.clone(),
                     ))
                     .detach();
             },
-            Befehl::GeschwindigkeitEntfernen { name, antwort } => {
-                executor_spawn
-                    .spawn(geschwindigkeit_entfernen(registry_handle.clone(), name, antwort))
-                    .detach();
-            },
+            Befehl::GeschwindigkeitEntfernen { name, antwort } => executor_spawn
+                .spawn(geschwindigkeit_entfernen(registry_handle.clone(), name, antwort))
+                .detach(),
             Befehl::StreckenabschnittHinzufügen {
                 name,
                 serialisiert,
@@ -753,16 +857,14 @@ pub(super) async fn modell_schleife<Nachricht>(
                         antwort,
                         registry_handle.clone(),
                         Arc::clone(&lager),
-                        Arc::clone(&executor_spawn),
+                        Rc::clone(&executor_spawn),
                         gui_sender.clone(),
                     ))
                     .detach();
             },
-            Befehl::StreckenabschnittEntfernen { name, antwort } => {
-                executor_spawn
-                    .spawn(streckenabschnitt_entfernen(registry_handle.clone(), name, antwort))
-                    .detach();
-            },
+            Befehl::StreckenabschnittEntfernen { name, antwort } => executor_spawn
+                .spawn(streckenabschnitt_entfernen(registry_handle.clone(), name, antwort))
+                .detach(),
             Befehl::GleisSteuerung { gleis, antwort } => {
                 executor_spawn
                     .spawn(gleis_steuerung_verarbeiten(
@@ -770,7 +872,7 @@ pub(super) async fn modell_schleife<Nachricht>(
                         antwort,
                         registry_handle.clone(),
                         Arc::clone(&lager),
-                        Arc::clone(&executor_spawn),
+                        Rc::clone(&executor_spawn),
                         gui_sender.clone(),
                     ))
                     .detach();
@@ -782,53 +884,28 @@ pub(super) async fn modell_schleife<Nachricht>(
                         antwort,
                         registry_handle.clone(),
                         Arc::clone(&lager),
-                        Arc::clone(&executor_spawn),
+                        Rc::clone(&executor_spawn),
                         gui_sender.clone(),
                     ))
                     .detach();
             },
-            Befehl::Abbrechen(id) => {
-                if let Some(task) = tasks.remove(&id) {
-                    drop(task);
-                    let _ = gui_sender.try_send(
-                        Ereignis::AusführungBeendet {
-                            id,
-                            ergebnis: Err(AusführungsFehler::Abgebrochen),
-                        }
-                        .into(),
-                    );
-                }
-            },
-            Befehl::AktionAusführen { id, aktion, einstellungen } => {
-                let aktions_registry = registry_handle.clone();
-                starte_ausführung(
-                    executor_spawn.as_ref(),
-                    &mut tasks,
-                    id,
-                    gui_sender.clone(),
-                    fertig_sender.clone(),
-                    async move {
-                        aktion_ausführen(aktion, einstellungen, aktions_registry)
-                            .await
-                            .map_err(|fehler| ausführung_fehler(fehler, 0))
-                    },
-                );
-            },
-            Befehl::PlanAusführen { id, plan, einstellungen } => {
-                let plan_registry = registry_handle.clone();
-                starte_ausführung(
-                    executor_spawn.as_ref(),
-                    &mut tasks,
-                    id,
-                    gui_sender.clone(),
-                    fertig_sender.clone(),
-                    async move {
-                        plan_ausführen(plan, einstellungen, plan_registry)
-                            .await
-                            .map_err(|(index, fehler)| ausführung_fehler(fehler, index))
-                    },
-                );
-            },
+            Befehl::Abbrechen(id) => ausführung_abbrechen(id, &mut tasks, &gui_sender),
+            Befehl::AktionAusführen { id, aktion, einstellungen } => starte_ausführung(
+                executor_spawn.as_ref(),
+                &mut tasks,
+                id,
+                gui_sender.clone(),
+                fertig_sender.clone(),
+                einzelaktion_ausführen(aktion, einstellungen, registry_handle.clone()),
+            ),
+            Befehl::PlanAusführen { id, plan, einstellungen } => starte_ausführung(
+                executor_spawn.as_ref(),
+                &mut tasks,
+                id,
+                gui_sender.clone(),
+                fertig_sender.clone(),
+                plan_ausführung(plan, einstellungen, registry_handle.clone()),
+            ),
         }
     }
 }
