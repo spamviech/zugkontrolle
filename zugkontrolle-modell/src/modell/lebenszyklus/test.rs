@@ -78,6 +78,55 @@ fn geschwindigkeit_und_streckenabschnitt_hinzufügen_und_entfernen() {
 }
 
 #[test]
+fn wiederherstellung_gibt_lager_vor_registry_await_frei() {
+    use zugkontrolle_anschluss::{OutputSerialisiert, polarität::Polarität};
+    use zugkontrolle_typen::farbe::Farbe;
+
+    let _sperre = sperre_pins();
+    let lager = Arc::new(RwLock::new(lager()));
+    let _belegt = lager.write().reserviere_pin(8).expect("Pin für Fehlversuch reserviert");
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "Der Geräte-Lebenszyklus erwartet Arc<LocalExecutor>."
+    )]
+    let executor = Arc::new(LocalExecutor::new());
+    let (registry_sender, registry_empfänger) = channel::unbounded();
+    let registry_handle = RegistryHandle(registry_sender);
+    let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
+    let name = StreckenabschnittName("Wiederherstellung".to_owned());
+    let serialisiert = |pin| {
+        StreckenabschnittSerialisiert::neu_serialisiert(
+            Farbe::default(),
+            OutputSerialisiert::Pin { pin, polarität: Polarität::Normal },
+        )
+    };
+
+    smol::block_on(executor.run(async {
+        let mut registry = Registry::default();
+        for (pin, erwartet_fehler) in [(7, false), (8, true)] {
+            let (empfänger, antwort) = Antwort::neu();
+            let task = executor.spawn(streckenabschnitt_hinzufügen(
+                name.clone(),
+                serialisiert(pin),
+                antwort,
+                registry_handle.clone(),
+                Arc::clone(&lager),
+                Arc::clone(&executor),
+                gui_sender.clone(),
+            ));
+            let entfernen = registry_empfänger.recv().await.expect("Registry-Entfernen");
+            (entfernen.0)(&mut registry);
+            let einfügen = registry_empfänger.recv().await.expect("Registry-Einfügen");
+            assert!(lager.try_write().is_some(), "Lager beim Registry-Await noch gesperrt");
+            (einfügen.0)(&mut registry);
+            assert_eq!(empfänger.recv().await.expect("Antwort").is_err(), erwartet_fehler);
+            task.await;
+        }
+        assert!(registry.streckenabschnitte.contains_key(&name));
+    }));
+}
+
+#[test]
 fn laden_ersetzt_hardware_und_gibt_alte_anschlüsse_frei() {
     let _sperre = sperre_pins();
     let lager = Arc::new(RwLock::new(lager()));
@@ -100,7 +149,7 @@ fn laden_ersetzt_hardware_und_gibt_alte_anschlüsse_frei() {
     let (empfänger, antwort) = Antwort::<LadenErgebnis>::neu();
     modell.try_send(Befehl::Laden { daten, antwort }).expect("Laden gesendet");
     let geladen = smol::block_on(empfänger.recv()).expect("Laden Antwort");
-    assert_eq!(geladen.fehler, [] as [String; 0]);
+    assert!(geladen.fehler.is_empty());
     assert!(matches!(
         geladen.status.as_slice(),
         [Status::Streckenabschnitt { name, fließend: false }] if name.0 == "Geladen"
@@ -111,8 +160,8 @@ fn laden_ersetzt_hardware_und_gibt_alte_anschlüsse_frei() {
         .try_send(Befehl::Laden { daten: LadenDaten::default(), antwort })
         .expect("Leeren Zustand laden");
     let geleert = smol::block_on(empfänger.recv()).expect("Leeren Antwort");
-    assert_eq!(geleert.fehler, [] as [String; 0]);
-    assert_eq!(geleert.status, [] as [Status; 0]);
+    assert!(geleert.fehler.is_empty());
+    assert!(geleert.status.is_empty());
     let _pin_frei = lager.write().reserviere_pin(8).expect("Alter Anschluss wurde freigegeben");
 }
 

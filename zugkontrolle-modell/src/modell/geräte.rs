@@ -3,11 +3,12 @@
 use super::{
     Antwort, Debug, Einstellungen, Ereignis, Fahrtrichtung, Fließend, Geschwindigkeit,
     GeschwindigkeitBefehl, GeschwindigkeitName, Kontakt, KontaktBefehl, Level, LocalExecutor,
-    MitRichtung as _, Sender, Status, Streckenabschnitt, StreckenabschnittBefehl,
-    StreckenabschnittName, Timer, Weiche, WeicheBefehl, WeicheName, WeichenStatusRichtung,
-    WeichenSteuerung, channel,
+    Sender, Status, Streckenabschnitt, StreckenabschnittBefehl, StreckenabschnittName, Timer,
+    Weiche, WeicheBefehl, WeicheName, WeichenStatusRichtung, WeichenSteuerung, channel,
 };
+use zugkontrolle_anschluss::OutputAnschluss;
 use zugkontrolle_gleis::steuerung::kontakt::MitKontakt as _;
+use zugkontrolle_typen::nachschlagen::Nachschlagen;
 
 /// Sende ein Gerätestatus-Ereignis an die GUI.
 fn status_senden<Nachricht: From<Ereignis>>(sender: &Sender<Nachricht>, status: Status) {
@@ -33,6 +34,8 @@ async fn geschwindigkeit_richtung_ändern<Nachricht: From<Ereignis>>(
     einstellungen: &Einstellungen,
     gui_sender: &Sender<Nachricht>,
 ) -> Result<(), String> {
+    use zugkontrolle_gleis::steuerung::geschwindigkeit::Leiter;
+
     gerät
         .geschwindigkeit(
             0,
@@ -41,20 +44,17 @@ async fn geschwindigkeit_richtung_ändern<Nachricht: From<Ereignis>>(
         )
         .map_err(|fehler| format!("{fehler:?}"))?;
     status_senden(gui_sender, geschwindigkeit_status(name, gerät));
-    Timer::after(einstellungen.stopp_zeit).await;
+    let _ = Timer::after(einstellungen.stopp_zeit).await;
 
-    let mittelleiter = matches!(
-        &gerät.leiter,
-        zugkontrolle_gleis::steuerung::geschwindigkeit::Leiter::Mittelleiter(_)
-    );
+    let mittelleiter = matches!(&gerät.leiter, Leiter::Mittelleiter(_));
     match &mut gerät.leiter {
-        zugkontrolle_gleis::steuerung::geschwindigkeit::Leiter::Mittelleiter(gerät) => gerät
+        Leiter::Mittelleiter(gerät) => gerät
             .umdrehen_aktivieren(
                 einstellungen.pwm_frequenz,
                 einstellungen.verhältnis_fahrspannung_überspannung,
             )
             .map_err(|fehler| format!("{fehler:?}"))?,
-        zugkontrolle_gleis::steuerung::geschwindigkeit::Leiter::Zweileiter(gerät) => {
+        Leiter::Zweileiter(gerät) => {
             if let Some(fahrtrichtung) = ziel {
                 gerät.fahrtrichtung_einstellen(fahrtrichtung)
             } else {
@@ -65,10 +65,8 @@ async fn geschwindigkeit_richtung_ändern<Nachricht: From<Ereignis>>(
     }
     status_senden(gui_sender, geschwindigkeit_status(name, gerät));
     if mittelleiter {
-        Timer::after(einstellungen.umdrehen_zeit).await;
-        if let zugkontrolle_gleis::steuerung::geschwindigkeit::Leiter::Mittelleiter(gerät) =
-            &mut gerät.leiter
-        {
+        let _ = Timer::after(einstellungen.umdrehen_zeit).await;
+        if let Leiter::Mittelleiter(gerät) = &mut gerät.leiter {
             gerät.umdrehen_deaktivieren().map_err(|fehler| format!("{fehler:?}"))?;
         }
         status_senden(gui_sender, geschwindigkeit_status(name, gerät));
@@ -180,7 +178,7 @@ async fn weiche_task<Nachricht, T, R, A>(
     Nachricht: From<Ereignis>,
     T: WeichenSteuerung<R> + Clone + Debug,
     R: Clone + Debug + Into<WeichenStatusRichtung>,
-    A: zugkontrolle_typen::nachschlagen::Nachschlagen<R, zugkontrolle_anschluss::OutputAnschluss>,
+    A: Nachschlagen<R, OutputAnschluss>,
 {
     while let Ok(befehl) = empfänger.recv().await {
         match befehl {
@@ -199,7 +197,7 @@ async fn weiche_task<Nachricht, T, R, A>(
                     &gui_sender,
                     Status::Weiche { name: name.clone(), richtung: Some(richtung.clone().into()) },
                 );
-                Timer::after(schalten_zeit).await;
+                let _ = Timer::after(schalten_zeit).await;
                 let ergebnis = gerät
                     .schalten_ende(&richtung, zurücksetzen)
                     .map_err(|fehler| format!("{fehler:?}"));
@@ -229,14 +227,15 @@ pub(super) async fn kontakt_task<Nachricht: From<Ereignis>>(
     level_empfänger: channel::Receiver<Level>,
     gui_sender: Sender<Nachricht>,
 ) {
-    let (_, trigger) = gerät
-        .aktuelles_level_und_trigger()
-        .unwrap_or((None, zugkontrolle_anschluss::trigger::Trigger::Disabled));
+    use smol::future::race;
+    use zugkontrolle_anschluss::trigger::Trigger;
+
+    let (_, trigger) = gerät.aktuelles_level_und_trigger().unwrap_or((None, Trigger::Disabled));
     let mut waiter: Vec<Antwort<Level>> = Vec::new();
     let mut level_offen = true;
     loop {
         let eingabe = if level_offen {
-            smol::future::race(async { either::Either::Left(empfänger.recv().await) }, async {
+            race(async { either::Either::Left(empfänger.recv().await) }, async {
                 either::Either::Right(level_empfänger.recv().await)
             })
             .await
@@ -255,10 +254,10 @@ pub(super) async fn kontakt_task<Nachricht: From<Ereignis>>(
                 gerät.setze_level(Some(level));
                 status_senden(&gui_sender, Status::Kontakt { name, level });
                 let passend = match trigger {
-                    zugkontrolle_anschluss::trigger::Trigger::Disabled => false,
-                    zugkontrolle_anschluss::trigger::Trigger::RisingEdge => level == Level::High,
-                    zugkontrolle_anschluss::trigger::Trigger::FallingEdge => level == Level::Low,
-                    zugkontrolle_anschluss::trigger::Trigger::Both => true,
+                    Trigger::Disabled => false,
+                    Trigger::RisingEdge => level == Level::High,
+                    Trigger::FallingEdge => level == Level::Low,
+                    Trigger::Both => true,
                 };
                 if passend {
                     for antwort in waiter.drain(..) {
@@ -315,8 +314,7 @@ where
     Nachricht: From<Ereignis> + 'static,
     T: WeichenSteuerung<R> + Clone + Debug + 'static,
     R: Clone + Debug + Into<WeichenStatusRichtung> + 'static,
-    A: zugkontrolle_typen::nachschlagen::Nachschlagen<R, zugkontrolle_anschluss::OutputAnschluss>
-        + 'static,
+    A: Nachschlagen<R, OutputAnschluss> + 'static,
 {
     let (sender, empfänger) = channel::unbounded();
     executor.spawn(weiche_task(name, gerät, empfänger, gui_sender)).detach();

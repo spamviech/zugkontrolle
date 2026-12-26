@@ -88,6 +88,9 @@ impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
     }
 
     /// Setze die neue Richtung und aktiviere den zugehörigen Anschluss.
+    ///
+    /// # Errors
+    /// Gibt einen Fehler zurück, wenn der Anschluss nicht aktiviert werden kann.
     pub fn schalten_start<Richtung>(
         &mut self,
         neue_richtung: Richtung,
@@ -103,6 +106,9 @@ impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
     }
 
     /// Deaktiviere den Anschluss für die aktuelle Richtung.
+    ///
+    /// # Errors
+    /// Gibt einen Fehler zurück, wenn der Anschluss nicht deaktiviert werden kann.
     pub fn schalten_ende<Richtung>(
         &mut self,
         richtung: &Richtung,
@@ -118,6 +124,11 @@ impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
         })
     }
 
+    /// Setze die Richtung und aktiviere den Anschluss mit der angegebenen Funktion.
+    /// Bei einem Fehler wird die vorherige Richtung wiederhergestellt.
+    ///
+    /// # Errors
+    /// Gibt den Fehler der Schaltfunktion zurück.
     pub fn schalten_start_mit<Richtung, Fehler>(
         &mut self,
         neue_richtung: Richtung,
@@ -135,6 +146,11 @@ impl<T, Anschlüsse> Weiche<T, Anschlüsse> {
         Ok(zurücksetzen)
     }
 
+    /// Deaktiviere den Anschluss mit der angegebenen Funktion.
+    /// Bei einem Fehler wird die vorherige Richtung wiederhergestellt.
+    ///
+    /// # Errors
+    /// Gibt den Fehler der Schaltfunktion zurück.
     pub fn schalten_ende_mit<Richtung, Fehler>(
         &mut self,
         richtung: &Richtung,

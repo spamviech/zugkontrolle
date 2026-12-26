@@ -6,10 +6,12 @@
 
 use std::{
     collections::HashMap,
-    fmt::{Debug, Formatter},
+    fmt::{self, Debug, Formatter},
     future::Future,
     pin::Pin,
     sync::Arc,
+    thread::{self, JoinHandle},
+    time::Duration,
 };
 
 use parking_lot::RwLock;
@@ -63,6 +65,7 @@ use geräte::{
 
 /// Antwort auf einen [`Befehl`] oder Geräte-Befehl.
 pub struct Antwort<T> {
+    /// Kanal zum Empfänger der Antwort.
     sender: Sender<T>,
 }
 
@@ -75,6 +78,9 @@ impl<T> Antwort<T> {
     }
 
     /// Sende die Antwort.
+    ///
+    /// # Errors
+    /// Gibt den Wert zurück, wenn der Empfänger keine Antwort mehr annehmen kann.
     pub fn beantworten(self, wert: T) -> Result<(), T> {
         self.sender.try_send(wert).map_err(channel::TrySendError::into_inner)
     }
@@ -87,7 +93,7 @@ impl<T> Antwort<T> {
 }
 
 impl<T> Debug for Antwort<T> {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Antwort").finish_non_exhaustive()
     }
 }
@@ -99,8 +105,11 @@ pub struct AusführungsId(pub u64);
 /// Fehler beim Ausführen einer Geräte-Aktion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AktionsFehler {
+    /// Die benannte Steuerung ist nicht registriert.
     NameUnbekannt,
+    /// Die Gleis- oder Kontaktsteuerung ist nicht registriert.
     GleisNichtGefunden,
+    /// Der Geräte-Task hat einen Fehler gemeldet oder ist nicht erreichbar.
     Gerät(String),
 }
 
@@ -200,7 +209,7 @@ pub enum Befehl {
 }
 
 impl Debug for Befehl {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Befehl::Abbrechen(id) => formatter.debug_tuple("Abbrechen").field(id).finish(),
             _ => formatter.write_str("Befehl(..)"),
@@ -209,6 +218,7 @@ impl Debug for Befehl {
 }
 
 /// Befehle an einen Geräte-Task einer Geschwindigkeit.
+#[derive(Debug)]
 pub enum GeschwindigkeitBefehl {
     /// Geschwindigkeit einstellen.
     Setzen { wert: u8, einstellungen: Einstellungen, antwort: Antwort<Result<(), String>> },
@@ -225,6 +235,7 @@ pub enum GeschwindigkeitBefehl {
 }
 
 /// Befehle an einen Geräte-Task eines Streckenabschnitts.
+#[derive(Debug)]
 pub enum StreckenabschnittBefehl {
     /// Stromzustand einstellen.
     Strom { fließend: bool, antwort: Antwort<Result<(), String>> },
@@ -233,18 +244,26 @@ pub enum StreckenabschnittBefehl {
 }
 
 /// Befehle an einen Geräte-Task einer Weiche.
+#[derive(Debug)]
 pub enum WeicheBefehl<R, W> {
     /// Richtung schalten.
     Schalten {
+        /// Gewünschte Richtung.
         richtung: R,
-        schalten_zeit: std::time::Duration,
+        /// Dauer der Aktivierung des Schaltanschlusses.
+        schalten_zeit: Duration,
+        /// Ergebnis des Schaltvorgangs.
         antwort: Antwort<Result<(), String>>,
     },
     /// Gerät aus der Queue entnehmen.
-    Entnehmen { antwort: Antwort<W> },
+    Entnehmen {
+        /// Antwortkanal für das entnommene Gerät.
+        antwort: Antwort<W>,
+    },
 }
 
 /// Befehle an einen Geräte-Task eines Kontakts.
+#[derive(Debug)]
 pub enum KontaktBefehl {
     /// Auf einen passenden Trigger warten.
     Warten { antwort: Antwort<Level> },
@@ -262,11 +281,16 @@ enum WeicheSender {
     Dreiwege(Sender<WeicheBefehl<zugkontrolle_gleis::weiche::dreiwege::Richtung, DreiwegeWeiche>>),
 }
 
+/// Vom Modell-Thread verwaltete Befehls-Sender der Geräte.
 #[derive(Debug, Default)]
 struct Registry {
+    /// Geschwindigkeiten anhand ihres Namens.
     geschwindigkeiten: HashMap<GeschwindigkeitName, Sender<GeschwindigkeitBefehl>>,
+    /// Streckenabschnitte anhand ihres Namens.
     streckenabschnitte: HashMap<StreckenabschnittName, Sender<StreckenabschnittBefehl>>,
+    /// Weichen anhand ihrer Gleis-Id.
     weichen: HashMap<AnyId, WeicheSender>,
+    /// Kontakte anhand ihrer Gleis-Id.
     kontakte: HashMap<AnyId, Sender<KontaktBefehl>>,
 }
 
@@ -293,25 +317,33 @@ impl RegistryHandle {
                 let _ = sender.try_send(operation(registry));
             })))
             .await
-            .map_err(|_| ())?;
-        receiver.recv().await.map_err(|_| ())
+            .map_err(|_fehler| ())?;
+        receiver.recv().await.map_err(|_fehler| ())
     }
 }
 
 /// Verbindung zur laufenden Modell-Thread-Schleife.
 pub struct ModellHandle {
+    /// Kanal für Befehle an den Modell-Thread.
     sender: Sender<Befehl>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    /// Thread, der beim Freigeben des Handles beendet wird.
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Debug for ModellHandle {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("ModellHandle").field("offen", &!self.sender.is_closed()).finish()
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ModellHandle")
+            .field("offen", &!self.sender.is_closed())
+            .finish_non_exhaustive()
     }
 }
 
 impl ModellHandle {
     /// Sende einen Befehl, ohne auf den Empfänger zu warten.
+    ///
+    /// # Errors
+    /// Gibt den Befehl zurück, wenn der Kanal voll oder geschlossen ist.
     pub fn try_send(&self, befehl: Befehl) -> Result<(), channel::TrySendError<Befehl>> {
         self.sender.try_send(befehl)
     }
@@ -333,7 +365,7 @@ impl Drop for ModellHandle {
 }
 
 /// Modell-Thread-Fassade.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Modell;
 
 impl Modell {
@@ -341,17 +373,20 @@ impl Modell {
     ///
     /// `gui_sender` sollte zu einem unbegrenzten Kanal gehören: Nachrichten werden
     /// nicht blockierend gesendet und bei einem vollen Kanal verworfen.
-    pub fn starten<Nachricht: Send + 'static>(
+    ///
+    /// # Panics
+    /// Panikt, wenn der Modell-Thread nicht gestartet werden kann.
+    pub fn starten<Nachricht>(
         lager: Arc<RwLock<Lager>>,
         gui_sender: Sender<Nachricht>,
     ) -> ModellHandle
     where
-        Nachricht: From<Ereignis>,
+        Nachricht: From<Ereignis> + Send + 'static,
     {
         let (sender, receiver) = channel::unbounded::<Befehl>();
         let mut handle = ModellHandle { sender: sender.clone(), thread: None };
 
-        let thread = std::thread::Builder::new()
+        let thread = thread::Builder::new()
             .name("modell-thread".to_owned())
             .spawn(move || {
                 let executor = Arc::new(LocalExecutor::new());
@@ -359,7 +394,7 @@ impl Modell {
                     receiver,
                     lager,
                     gui_sender,
-                    executor.clone(),
+                    Arc::clone(&executor),
                 )));
             })
             .expect("Modell-Thread konnte nicht gestartet werden");

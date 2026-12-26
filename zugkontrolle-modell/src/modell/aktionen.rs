@@ -1,5 +1,12 @@
 //! Ausführung von Aktionen und Plänen über die Geräte-Queues.
 
+use std::time::Duration;
+
+use zugkontrolle_gleis::weiche::{
+    dreiwege::Richtung as DreiwegeRichtung, gerade::Richtung as GeradeRichtung,
+    kurve::Richtung as KurvenRichtung,
+};
+
 use super::{
     AktionEnum, AktionGeschwindigkeit, AktionMitIds, AktionSchalten, AktionStreckenabschnitt,
     AktionWarten, AktionsFehler, Antwort, AnyAktionSchalten, AnyId, Einstellungen, Fließend,
@@ -7,6 +14,9 @@ use super::{
     LaufzeitIds, Pin, PlanEnum, PlanIds, RegistryHandle, Sender, StreckenabschnittBefehl,
     StreckenabschnittName, Timer, WeicheBefehl, WeicheSender,
 };
+
+/// Ergebnis eines Plans mit dem Index der fehlgeschlagenen Aktion.
+type PlanErgebnis = Result<(), (usize, AktionsFehler)>;
 
 /// Sende einen Geräte-Befehl und warte auf seine Antwort.
 async fn befehl_senden<T>(
@@ -17,14 +27,15 @@ async fn befehl_senden<T>(
     sender
         .send(erzeuge_befehl(antwort))
         .await
-        .map_err(|_| AktionsFehler::Gerät("Geräte-Task wurde beendet".to_owned()))?;
+        .map_err(|_fehler| AktionsFehler::Gerät("Geräte-Task wurde beendet".to_owned()))?;
     empfänger
         .recv()
         .await
-        .map_err(|_| AktionsFehler::Gerät("Geräte-Task hat nicht geantwortet".to_owned()))?
+        .map_err(|_fehler| AktionsFehler::Gerät("Geräte-Task hat nicht geantwortet".to_owned()))?
         .map_err(AktionsFehler::Gerät)
 }
 
+/// Führe eine Geschwindigkeitsaktion auf dem benannten Gerät aus.
 async fn geschwindigkeit_aktion_ausführen(
     aktion: AktionGeschwindigkeit<GeschwindigkeitName>,
     einstellungen: Einstellungen,
@@ -70,6 +81,7 @@ async fn geschwindigkeit_aktion_ausführen(
     }
 }
 
+/// Schalte den Stromzustand des benannten Streckenabschnitts.
 async fn streckenabschnitt_aktion_ausführen(
     aktion: AktionStreckenabschnitt<StreckenabschnittName>,
     registry: &RegistryHandle,
@@ -87,10 +99,11 @@ async fn streckenabschnitt_aktion_ausführen(
     .await
 }
 
+/// Schalte eine gerade Weiche in die gewünschte Richtung.
 async fn gerade_weiche_aktion_ausführen(
     id: AnyId,
-    richtung: zugkontrolle_gleis::weiche::gerade::Richtung,
-    schalten_zeit: std::time::Duration,
+    richtung: GeradeRichtung,
+    schalten_zeit: Duration,
     registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
     let sender = registry
@@ -105,10 +118,11 @@ async fn gerade_weiche_aktion_ausführen(
         .await
 }
 
+/// Schalte eine Kurvenweiche in die gewünschte Richtung.
 async fn kurven_weiche_aktion_ausführen(
     id: AnyId,
-    richtung: zugkontrolle_gleis::weiche::kurve::Richtung,
-    schalten_zeit: std::time::Duration,
+    richtung: KurvenRichtung,
+    schalten_zeit: Duration,
     registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
     let sender = registry
@@ -123,10 +137,11 @@ async fn kurven_weiche_aktion_ausführen(
         .await
 }
 
+/// Schalte eine Dreiwegeweiche in die gewünschte Richtung.
 async fn dreiwege_weiche_aktion_ausführen(
     id: AnyId,
-    richtung: zugkontrolle_gleis::weiche::dreiwege::Richtung,
-    schalten_zeit: std::time::Duration,
+    richtung: DreiwegeRichtung,
+    schalten_zeit: Duration,
     registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
     let sender = registry
@@ -141,13 +156,14 @@ async fn dreiwege_weiche_aktion_ausführen(
         .await
 }
 
+/// Leite eine Schaltaktion an den passenden Weichentyp weiter.
 async fn weiche_aktion_ausführen(
     aktion: AnyAktionSchalten<
         <LaufzeitIds as PlanIds>::GeradeWeiche,
         <LaufzeitIds as PlanIds>::KurvenWeiche,
         <LaufzeitIds as PlanIds>::DreiwegeWeiche,
     >,
-    schalten_zeit: std::time::Duration,
+    schalten_zeit: Duration,
     registry: &RegistryHandle,
 ) -> Result<(), AktionsFehler> {
     match aktion {
@@ -175,6 +191,7 @@ async fn weiche_aktion_ausführen(
     }
 }
 
+/// Warte auf einen Kontakt oder für eine vorgegebene Dauer.
 async fn warten_aktion_ausführen(
     aktion: AktionWarten<<LaufzeitIds as PlanIds>::Kontakt>,
     registry: &RegistryHandle,
@@ -191,18 +208,15 @@ async fn warten_aktion_ausführen(
                 .unwrap_or_default()
                 .ok_or(AktionsFehler::GleisNichtGefunden)?;
             let (empfänger, antwort) = Antwort::neu();
-            sender
-                .send(KontaktBefehl::Warten { antwort })
-                .await
-                .map_err(|_| AktionsFehler::Gerät("Kontakt-Task wurde beendet".to_owned()))?;
-            empfänger
-                .recv()
-                .await
-                .map(|_| ())
-                .map_err(|_| AktionsFehler::Gerät("Kontakt-Task hat nicht geantwortet".to_owned()))
+            sender.send(KontaktBefehl::Warten { antwort }).await.map_err(|_fehler| {
+                AktionsFehler::Gerät("Kontakt-Task wurde beendet".to_owned())
+            })?;
+            empfänger.recv().await.map(|_| ()).map_err(|_fehler| {
+                AktionsFehler::Gerät("Kontakt-Task hat nicht geantwortet".to_owned())
+            })
         },
         AktionWarten::WartenFür { zeit } => {
-            Timer::after(zeit).await;
+            let _ = Timer::after(zeit).await;
             Ok(())
         },
     }
@@ -238,7 +252,7 @@ pub(super) fn plan_ausführen(
     plan: PlanEnum<AktionMitIds>,
     einstellungen: Einstellungen,
     registry: RegistryHandle,
-) -> Pin<Box<dyn Future<Output = Result<(), (usize, AktionsFehler)>>>> {
+) -> Pin<Box<dyn Future<Output = PlanErgebnis>>> {
     Box::pin(async move {
         let PlanEnum { aktionen, endlosschleife } = plan;
         let mut erste_runde = true;

@@ -610,6 +610,9 @@ impl Mittelleiter {
     }
 
     /// Lege die Umdreh-Spannung an. Die Wartezeit übernimmt der Geräte-Task.
+    ///
+    /// # Errors
+    /// Gibt einen Fehler zurück, wenn der Ausgang nicht aktiviert werden kann.
     pub fn umdrehen_aktivieren(
         &mut self,
         pwm_frequenz: NichtNegativ,
@@ -630,6 +633,9 @@ impl Mittelleiter {
     }
 
     /// Schalte die Umdreh-Spannung ab.
+    ///
+    /// # Errors
+    /// Gibt einen Fehler zurück, wenn der Ausgang nicht deaktiviert werden kann.
     pub fn umdrehen_deaktivieren(&mut self) -> Result<(), Fehler> {
         match self {
             Mittelleiter::Pwm { pin, letzter_wert: _, polarität: _ } => {
@@ -750,11 +756,17 @@ impl Zweileiter {
     }
 
     /// Schalte die Fahrtrichtung um. Die Anhaltezeit übernimmt der Geräte-Task.
+    ///
+    /// # Errors
+    /// Gibt einen Fehler zurück, wenn der Richtungsanschluss nicht geschaltet werden kann.
     pub fn fahrtrichtung_umschalten(&mut self) -> Result<(), Fehler> {
         self.fahrtrichtung_anschluss_mut().umschalten().map_err(Fehler::from)
     }
 
     /// Stelle die angegebene Fahrtrichtung ein.
+    ///
+    /// # Errors
+    /// Gibt einen Fehler zurück, wenn der Richtungsanschluss nicht geschaltet werden kann.
     pub fn fahrtrichtung_einstellen(
         &mut self,
         neue_fahrtrichtung: Fahrtrichtung,
@@ -764,6 +776,7 @@ impl Zweileiter {
             .map_err(Fehler::from)
     }
 
+    /// Gib den Anschluss zur Steuerung der Fahrtrichtung zurück.
     fn fahrtrichtung_anschluss_mut(&mut self) -> &mut OutputAnschluss {
         match self {
             Zweileiter::Pwm {
