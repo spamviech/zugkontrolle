@@ -103,6 +103,7 @@ impl Kontakt {
 
     /// Der Name des Kontaktes.
     #[must_use]
+    #[expect(clippy::same_name_method, reason = "Im Gegensatz zu MitName kein Optional notwendig.")]
     pub fn name(&self) -> &Name {
         &self.name
     }

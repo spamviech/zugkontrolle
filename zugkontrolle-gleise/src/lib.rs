@@ -17,9 +17,9 @@ use zugkontrolle_argumente::ModusArgument;
 use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::Aktualisieren,
-        geschwindigkeit::{self},
+        geschwindigkeit,
         status::{GeschwindigkeitStatus, StreckenabschnittStatus},
-        streckenabschnitt::{self},
+        streckenabschnitt,
     },
     zugtyp::Zugtyp,
 };
@@ -137,9 +137,9 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     }
 
     /// Verarbeite ein Ereignis aus dem Modell-Thread und erzwinge nötiges Neuzeichnen.
-    pub fn modell_ereignis(&mut self, ereignis: Ereignis) {
-        match &ereignis {
-            Ereignis::Status(_) => self.zustand.modell_status(&ereignis),
+    pub fn modell_ereignis(&mut self, ereignis: &Ereignis) {
+        match ereignis {
+            Ereignis::Status(_) => self.zustand.modell_status(ereignis),
             Ereignis::AusführungBeendet { id: _, ergebnis: _ } => {},
         }
         self.erzwinge_neuzeichnen();

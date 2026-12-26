@@ -288,7 +288,7 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
 - [x] `gleise::test::status_ereignis_aktualisiert_kopie` (Unit); `gleise::test::speichern_laden_roundtrip_mit_kopie` (Unit).
 - [x] `rg "Arc<Mutex|smol::lock|async_lock" zugkontrolle-gleis/src zugkontrolle-gleise/src` findet keine Vorkommen; `rg "aktualisieren::Steuerung|SteuerungMaps|async_ausführen!"` findet nichts.
 - [x] `cargo fmt --check` passes.
-- [ ] `cargo clippy --workspace --all-targets` and `cargo test --workspace` complete successfully (both commands timed out during workspace-wide checks; all library unit tests passed via `cargo test --workspace --lib`).
+- [x] `cargo clippy --workspace --all-targets` and `cargo test --workspace` complete successfully.
 
 **Manual Verification**:
 - [ ] Fahren-Modus: Geschwindigkeit, Umdrehen, Fahrtrichtung bedienen; Anzeige folgt dem Status, GUI bleibt bedienbar.

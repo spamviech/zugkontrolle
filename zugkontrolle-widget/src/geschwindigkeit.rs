@@ -82,10 +82,7 @@ where
     #[must_use]
     pub fn neu<'s>(name: &'s Name, status: &'s GeschwindigkeitStatus) -> Self {
         let aktuelle_geschwindigkeit = status.wert;
-        let aktuelle_fahrtrichtung = status.fahrtrichtung;
         let mut column = Column::new().spacing(1).push(Text::new(name.0.clone()));
-
-        let zeige_fahrtrichtung = Self::zeige_fahrtrichtung(name, status);
 
         column = column.push({
             let max = if let Some(länge) = status.ks_länge() {
@@ -108,7 +105,7 @@ where
                 .width(Length::Fixed(100.))
         });
 
-        column = column.push(zeige_fahrtrichtung(aktuelle_fahrtrichtung));
+        column = column.push(Self::zeige_fahrtrichtung(name, status));
         Anzeige { element: column.into() }
     }
 
@@ -116,43 +113,29 @@ where
     fn zeige_fahrtrichtung(
         name: &Name,
         status: &GeschwindigkeitStatus,
-    ) -> Box<dyn FnOnce(Option<Fahrtrichtung>) -> Element<'t, AktionGeschwindigkeit<Name>, Thema, R>>
-    {
+    ) -> Element<'t, AktionGeschwindigkeit<Name>, Thema, R> {
         let geschwindigkeit_name = name.clone();
-        match match &status.serialisiert.leiter {
-            LeiterSerialisiert::Mittelleiter(_) => LeiterVariante::Mittelleiter,
-            LeiterSerialisiert::Zweileiter(_) => LeiterVariante::Zweileiter,
-        } {
-            LeiterVariante::Mittelleiter => Box::new(move |_none| {
-                Button::new(Text::new("Umdrehen"))
-                    .on_press(AktionGeschwindigkeit::Umdrehen {
-                        geschwindigkeit: geschwindigkeit_name.clone(),
-                    })
+        match &status.serialisiert.leiter {
+            LeiterSerialisiert::Mittelleiter(_) => Button::new(Text::new("Umdrehen"))
+                .on_press(AktionGeschwindigkeit::Umdrehen { geschwindigkeit: geschwindigkeit_name })
+                .into(),
+            LeiterSerialisiert::Zweileiter(_) => {
+                let fahrtrichtung = status.fahrtrichtung.unwrap_or(Fahrtrichtung::Vorwärts);
+                let fahrtrichtung_radio = |richtung: Fahrtrichtung| {
+                    Radio::new(
+                        richtung.to_string(),
+                        richtung,
+                        Some(fahrtrichtung),
+                        move |gewählte_fahrtrichtung| AktionGeschwindigkeit::Fahrtrichtung {
+                            geschwindigkeit: geschwindigkeit_name.clone(),
+                            fahrtrichtung: gewählte_fahrtrichtung,
+                        },
+                    )
+                };
+                Row::new()
+                    .push((fahrtrichtung_radio.clone())(Fahrtrichtung::Vorwärts))
+                    .push(fahrtrichtung_radio(Fahrtrichtung::Rückwärts))
                     .into()
-            }),
-            LeiterVariante::Zweileiter => {
-                let fahrtrichtung_radio =
-                    |fahrtrichtung: Fahrtrichtung, aktuell: &Fahrtrichtung| {
-                        Radio::new(
-                            fahrtrichtung.to_string(),
-                            fahrtrichtung,
-                            Some(*aktuell),
-                            move |gewählte_fahrtrichtung| AktionGeschwindigkeit::Fahrtrichtung {
-                                geschwindigkeit: geschwindigkeit_name.clone(),
-                                fahrtrichtung: gewählte_fahrtrichtung,
-                            },
-                        )
-                    };
-                Box::new(|fahrtrichtung: Option<Fahrtrichtung>| {
-                    let fahrtrichtung = fahrtrichtung.unwrap_or(Fahrtrichtung::Vorwärts);
-                    Row::new()
-                        .push((fahrtrichtung_radio.clone())(
-                            Fahrtrichtung::Vorwärts,
-                            &fahrtrichtung,
-                        ))
-                        .push(fahrtrichtung_radio(Fahrtrichtung::Rückwärts, &fahrtrichtung))
-                        .into()
-                })
             },
         }
     }
@@ -801,4 +784,38 @@ pub struct ZustandZurücksetzenZweileiter {
     pub bisherige_geschwindigkeit: u8,
     /// Die Fahrtrichtung vor der async-Aktion.
     pub bisherige_fahrtrichtung: Fahrtrichtung,
+}
+
+#[cfg(test)]
+mod test {
+    use iced::Renderer;
+
+    use super::{
+        AktionGeschwindigkeit, Anzeige, Fahrtrichtung, GeschwindigkeitSerialisiert,
+        GeschwindigkeitStatus, LeiterSerialisiert, MittelleiterSerialisiert, Name,
+        ZweileiterSerialisiert,
+    };
+    use crate::style::thema::Thema;
+
+    #[test]
+    fn fahrtrichtung_anzeige_passend_zur_leitervariante() {
+        let name = Name("Test".to_owned());
+        for (leiter, richtung, kinder) in [
+            (LeiterSerialisiert::Mittelleiter(MittelleiterSerialisiert::default()), None, 1),
+            (LeiterSerialisiert::Zweileiter(ZweileiterSerialisiert::default()), None, 2),
+            (
+                LeiterSerialisiert::Zweileiter(ZweileiterSerialisiert::default()),
+                Some(Fahrtrichtung::Rückwärts),
+                2,
+            ),
+        ] {
+            let status =
+                GeschwindigkeitStatus::neu(GeschwindigkeitSerialisiert { leiter }, 0, richtung);
+            let element =
+                Anzeige::<AktionGeschwindigkeit<Name>, Thema, Renderer>::zeige_fahrtrichtung(
+                    &name, &status,
+                );
+            assert_eq!(element.as_widget().children().len(), kinder);
+        }
+    }
 }

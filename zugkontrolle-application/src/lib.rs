@@ -1,15 +1,17 @@
 //! [`Application`](iced::Application) für die Gleis-Anzeige.
 
-use std::{convert::identity, fmt::Debug, sync::Arc, time::Instant};
+use std::{fmt::Debug, sync::Arc, time::Instant};
 
 use flexi_logger::FlexiLoggerError;
 use iced::{Element, Renderer, Settings, Size, Subscription, Task, window};
 use iced_futures::subscription;
 use parking_lot::RwLock;
-use smol::channel::{self, Sender};
+use smol::channel;
 use zugkontrolle_anschluss::{InitFehler, Lager};
 use zugkontrolle_argumente::{Argumente, I2cSettings};
-use zugkontrolle_gleis::steuerung::streckenabschnitt::Name as StreckenabschnittName;
+use zugkontrolle_gleis::steuerung::{
+    plan::AktionEnum, streckenabschnitt::Name as StreckenabschnittName,
+};
 use zugkontrolle_gleis::zugtyp::Zugtyp;
 use zugkontrolle_gleise::Gleise;
 use zugkontrolle_modell::{Modell, ModellHandle};
@@ -74,9 +76,6 @@ pub struct Zugkontrolle {
     auswahl_zustand: Option<AuswahlZustand>,
     /// Der aktuelle Zustand des [`Mitteilungs-Widgets`](MessageBox).
     message_box: Option<MessageBox>,
-    /// Sender für asynchrone [Nachrichten](Nachricht), die über einen [`Kanal`](channel) gesendet
-    /// werden.
-    sender: Sender<Nachricht>,
     /// Empfänger für asynchrone [Nachrichten](Nachricht), die über einen [`Kanal`](channel)
     /// gesendet werden.
     empfänger: Empfänger<Nachricht>,
@@ -91,6 +90,21 @@ pub enum Fehler {
     FlexiLogger(FlexiLoggerError),
     /// Ein Fehler beim Initialisieren der Pins und I2C-Busse.
     Anschluss(InitFehler),
+}
+
+/// Wandle das Ergebnis des Dateidialogs in eine Anwendungsnachricht um.
+fn datei_dialog_task(dialog: speichern_laden::ZeigeDateiDialog) -> Task<Nachricht> {
+    Task::perform(dialog.0, |nachricht| match nachricht {
+        speichern_laden::Nachricht::Speichern(file_handle) => {
+            Nachricht::Speichern(file_handle.path().to_str().unwrap_or_default().to_owned())
+        },
+        speichern_laden::Nachricht::Laden(file_handle) => {
+            Nachricht::Laden(file_handle.path().to_str().unwrap_or_default().to_owned())
+        },
+        speichern_laden::Nachricht::Abgebrochen => {
+            Nachricht::AsyncAktualisieren { gleise_neuzeichnen: false }
+        },
+    })
 }
 
 impl Zugkontrolle {
@@ -175,7 +189,7 @@ impl Zugkontrolle {
             sender.clone(),
         );
 
-        let modell = Modell::starten(Arc::clone(&lager), sender.clone());
+        let modell = Modell::starten(Arc::clone(&lager), sender);
 
         let zugkontrolle = Zugkontrolle {
             gleise,
@@ -193,7 +207,6 @@ impl Zugkontrolle {
             bewegung: None,
             auswahl_zustand: None,
             message_box: None,
-            sender,
             empfänger: Empfänger::neu(receiver, ()),
         };
 
@@ -259,23 +272,8 @@ impl Zugkontrolle {
             Nachricht::StreckenabschnittFestlegen(festlegen) => {
                 self.streckenabschnitt_festlegen(festlegen);
             },
-            Nachricht::ZeigeDateiDialog(zeige_datei_dialog) => {
-                command =
-                    Task::perform(zeige_datei_dialog.0, identity).map(
-                        |nachricht| match nachricht {
-                            speichern_laden::Nachricht::Speichern(file_handle) => {
-                                Nachricht::Speichern(
-                                    file_handle.path().to_str().unwrap_or_default().to_owned(),
-                                )
-                            },
-                            speichern_laden::Nachricht::Laden(file_handle) => Nachricht::Laden(
-                                file_handle.path().to_str().unwrap_or_default().to_owned(),
-                            ),
-                            speichern_laden::Nachricht::Abgebrochen => {
-                                Nachricht::AsyncAktualisieren { gleise_neuzeichnen: false }
-                            },
-                        },
-                    );
+            Nachricht::ZeigeDateiDialog(dialog) => {
+                command = datei_dialog_task(dialog);
             },
             Nachricht::Speichern(pfad) => {
                 command = self.speichern(pfad);
@@ -287,12 +285,10 @@ impl Zugkontrolle {
                 command = self.laden(pfad);
             },
             Nachricht::LadenAbgeschlossen { pfad, ergebnis } => {
-                self.laden_abgeschlossen(pfad, ergebnis);
+                self.laden_abgeschlossen(&pfad, ergebnis);
             },
             Nachricht::AktionGeschwindigkeit(aktion) => {
-                self.modell_aktion_ausführen(
-                    zugkontrolle_gleis::steuerung::plan::AktionEnum::Geschwindigkeit(aktion),
-                );
+                self.modell_aktion_ausführen(AktionEnum::Geschwindigkeit(aktion));
             },
             Nachricht::HinzufügenGeschwindigkeit(name, geschwindigkeit_save) => {
                 command = self.geschwindigkeit_hinzufügen(name, geschwindigkeit_save);
@@ -307,20 +303,16 @@ impl Zugkontrolle {
                 self.gleis_steuerung_abgeschlossen(gleis, ergebnis);
             },
             Nachricht::StreckenabschnittUmschalten(aktion) => {
-                self.modell_aktion_ausführen(
-                    zugkontrolle_gleis::steuerung::plan::AktionEnum::Streckenabschnitt(aktion),
-                );
+                self.modell_aktion_ausführen(AktionEnum::Streckenabschnitt(aktion));
             },
             Nachricht::WeicheSchalten(aktion) => {
-                self.modell_aktion_ausführen(
-                    zugkontrolle_gleis::steuerung::plan::AktionEnum::Schalten(aktion),
-                );
+                self.modell_aktion_ausführen(AktionEnum::Schalten(aktion));
             },
             Nachricht::GleiseZustandAktualisieren(nachricht) => {
                 self.gleise_zustand_aktualisieren(nachricht);
             },
             Nachricht::Modell(ereignis) => {
-                self.gleise.modell_ereignis(ereignis);
+                self.gleise.modell_ereignis(&ereignis);
             },
             Nachricht::Thema(thema) => self.setze_thema(thema),
             Nachricht::AuswahlFenster(auswahl_zustand) => {

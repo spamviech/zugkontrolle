@@ -247,11 +247,9 @@ pub enum Nachricht {
     AuswahlFenster(Option<AuswahlZustand>),
     /// Aktualisiere die [`MessageBox`].
     MessageBox(Option<MessageBox>),
-    /// Dummy-Nachricht, damit die [`view`](iced::Application::view)-Methode erneut aufgerufen wird.
-    ///
-    /// Signalisiert eine Anzeige-relevante Änderung, die nicht durch das GUI ausgelöst wurde.
     /// Eine Zustandsänderung aus dem Modell-Thread.
     Modell(Ereignis),
+    /// Signalisiert eine asynchrone Änderung und aktualisiert bei Bedarf das Canvas.
     AsyncAktualisieren {
         /// Soll das Canvas der [`Gleise`](zugkontrolle_gleise::Gleise)-Struktur neu gezeichnet
         /// werden.

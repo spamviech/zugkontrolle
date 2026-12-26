@@ -24,6 +24,7 @@ use thiserror::Error;
 use zugkontrolle_anschluss::{
     Fehler, Lager,
     de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
+    level::Level,
     polarität::Fließend,
 };
 use zugkontrolle_gleis::{
@@ -36,10 +37,15 @@ use zugkontrolle_gleis::{
     kurve::Kurve,
     steuerung::{
         aktualisieren::MitSteuerung,
-        geschwindigkeit::{self},
+        geschwindigkeit,
+        kontakt::KontaktAnzeige,
         plan::{self, PlanMitIds},
-        status::{GeschwindigkeitStatus, KontaktStatus, StreckenabschnittStatus, WeicheStatus},
-        streckenabschnitt::{self},
+        status::{
+            GeschwindigkeitStatus, KontaktStatus, StreckenabschnittStatus, WeicheStatus,
+            WeichenStatusRichtung,
+        },
+        streckenabschnitt,
+        weiche::{Name as WeicheName, WeicheSerialisiert},
     },
     weiche::{
         dreiwege::DreiwegeWeiche, gerade::Weiche, kurve::KurvenWeiche, s_kurve::SKurvenWeiche,
@@ -229,6 +235,7 @@ impl Zustand {
         }
     }
 
+    /// Übernehme Geschwindigkeit und Fahrtrichtung in die Anzeigekopie.
     fn status_geschwindigkeit(
         &mut self,
         name: &geschwindigkeit::Name,
@@ -241,19 +248,15 @@ impl Zustand {
         }
     }
 
+    /// Übernehme den Stromzustand in die Anzeigekopie des Streckenabschnitts.
     fn status_streckenabschnitt(&mut self, name: &streckenabschnitt::Name, fließend: bool) {
         if let Some((kopie, _geschwindigkeit)) = self.streckenabschnitte.get_mut(name) {
             kopie.fließend = if fließend { Fließend::Fließend } else { Fließend::Gesperrt };
         }
     }
 
-    fn status_weiche(
-        &mut self,
-        name: &zugkontrolle_gleis::steuerung::weiche::Name,
-        richtung: Option<zugkontrolle_gleis::steuerung::status::WeichenStatusRichtung>,
-    ) {
-        use zugkontrolle_gleis::steuerung::status::WeichenStatusRichtung;
-
+    /// Übernehme den Weichenstatus und aktualisiere die zugehörigen Gleiskopien.
+    fn status_weiche(&mut self, name: &WeicheName, richtung: Option<WeichenStatusRichtung>) {
         let status = WeicheStatus { name: name.clone(), richtung };
         let _ = self.weichen_status.insert(name.0.clone(), status);
 
@@ -280,7 +283,8 @@ impl Zustand {
         }
     }
 
-    fn status_kontakt(&mut self, name: &str, level: zugkontrolle_anschluss::level::Level) {
+    /// Übernehme den Kontaktpegel in die Status- und Gleiskopien.
+    fn status_kontakt(&mut self, name: &str, level: Level) {
         if let Some(kopie) = self.kontakt_status.get_mut(name) {
             kopie.level = Some(level);
         }
@@ -572,16 +576,13 @@ pub(crate) struct GleisAnPosition<'t> {
 /// Alle Gleise, sowie das Rechteck zum speichern im [`RStern`] mit ihrer Id.
 type GleisMap<T> = HashMap<GleisId<T>, (Gleis<T>, Rectangle<Vektor>)>;
 
+/// Aktualisiere die Richtungs-Kopien aller Weichen mit dem angegebenen Namen.
 fn aktualisiere_weichen_status<T, Richtung, Anschlüsse, F>(
     gleise: &mut GleisMap<T>,
-    name: &zugkontrolle_gleis::steuerung::weiche::Name,
+    name: &WeicheName,
     mut aktualisieren: F,
 ) where
-    T: MitSteuerung<
-        Steuerung = Option<
-            zugkontrolle_gleis::steuerung::weiche::WeicheSerialisiert<Richtung, Anschlüsse>,
-        >,
-    >,
+    T: MitSteuerung<Steuerung = Option<WeicheSerialisiert<Richtung, Anschlüsse>>>,
     F: FnMut(&mut Richtung),
 {
     for (gleis, _rectangle) in gleise.values_mut() {
@@ -593,12 +594,10 @@ fn aktualisiere_weichen_status<T, Richtung, Anschlüsse, F>(
     }
 }
 
-fn aktualisiere_kontakt_status<T>(
-    gleise: &mut GleisMap<T>,
-    name: &str,
-    level: zugkontrolle_anschluss::level::Level,
-) where
-    T: MitSteuerung<Steuerung = Option<zugkontrolle_gleis::steuerung::kontakt::KontaktAnzeige>>,
+/// Aktualisiere den Pegel aller Kontaktkopien mit dem angegebenen Namen.
+fn aktualisiere_kontakt_status<T>(gleise: &mut GleisMap<T>, name: &str, level: Level)
+where
+    T: MitSteuerung<Steuerung = Option<KontaktAnzeige>>,
 {
     for (gleis, _rectangle) in gleise.values_mut() {
         if let Some(kontakt) = gleis.steuerung.as_mut()

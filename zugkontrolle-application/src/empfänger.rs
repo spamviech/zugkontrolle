@@ -87,6 +87,8 @@ mod test {
     };
     use std::task::{Wake, Waker};
 
+    use smol::channel;
+
     use super::*;
 
     #[derive(Default)]
@@ -94,17 +96,17 @@ mod test {
 
     impl Wake for Aufwecken {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            let _ = self.0.fetch_add(1, Ordering::SeqCst);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            let _ = self.0.fetch_add(1, Ordering::SeqCst);
         }
     }
 
     #[test]
     fn stream_weckt_auf_und_beendet_nach_letzter_nachricht() {
-        let (sender, receiver) = smol::channel::unbounded();
+        let (sender, receiver) = channel::unbounded();
         let mut empfänger = Empfänger::neu(receiver, ());
         let aufwecken = Arc::new(Aufwecken::default());
         let waker = Waker::from(Arc::clone(&aufwecken));
@@ -122,7 +124,7 @@ mod test {
 
     #[test]
     fn aktueller_waker_wird_verwendet() {
-        let (sender, receiver) = smol::channel::unbounded();
+        let (sender, receiver) = channel::unbounded();
         let mut empfänger = Empfänger::neu(receiver, ());
         let erster = Arc::new(Aufwecken::default());
         let zweiter = Arc::new(Aufwecken::default());
@@ -148,7 +150,7 @@ mod test {
 
     #[test]
     fn klone_teilen_den_kanal_und_werden_bei_schliessung_aufgeweckt() {
-        let (sender, receiver) = smol::channel::unbounded();
+        let (sender, receiver) = channel::unbounded();
         let mut erster = Empfänger::neu(receiver, ());
         let mut zweiter = erster.clone();
         let aufwecken = Arc::new(Aufwecken::default());

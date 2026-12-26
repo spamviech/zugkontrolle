@@ -90,7 +90,6 @@ impl Zugkontrolle {
             bewegung: _,
             auswahl_zustand,
             message_box,
-            sender: _,
             empfänger: _,
         } = self;
         let aktueller_modus = gleise.modus();

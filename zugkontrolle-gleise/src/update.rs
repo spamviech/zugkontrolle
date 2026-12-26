@@ -14,11 +14,13 @@ use iced::{
 };
 use log::{debug, error, trace, warn};
 use nonempty::{NonEmpty, nonempty};
+use zugkontrolle_anschluss::polarität::Fließend;
 use zugkontrolle_gleis::{
     id::AnyIdSteuerung,
     steuerung::{
-        plan::{AktionSchalten, AnyAktionSchalten, GeradeWeicheId},
+        plan::{AktionSchalten, AktionStreckenabschnitt, AnyAktionSchalten, GeradeWeicheId},
         status::StreckenabschnittStatus,
+        streckenabschnitt::Name as StreckenabschnittName,
     },
     weiche,
 };
@@ -70,44 +72,25 @@ fn aktion_bauen(
 /// Aktion für ein im Modus "Fahren" angeklicktes Gleis.
 fn aktion_fahren(
     gleis_steuerung: AnyIdSteuerung,
-    streckenabschnitt_name: Option<zugkontrolle_gleis::steuerung::streckenabschnitt::Name>,
+    streckenabschnitt_name: Option<StreckenabschnittName>,
     streckenabschnitt: Option<&StreckenabschnittStatus>,
 ) -> Option<Nachricht> {
     use zugkontrolle_gleis::id::AnyIdSteuerung::{
         DreiwegeWeiche, Gerade, Kreuzung, Kurve, KurvenWeiche, SKurvenWeiche, Weiche,
     };
     match gleis_steuerung {
-        Gerade(_id, _steuerung) => {
+        Gerade(_, _) | Kurve(_, _) => {
             let name = streckenabschnitt_name?;
             let status = streckenabschnitt?;
-            let fließend =
-                if status.fließend == zugkontrolle_anschluss::polarität::Fließend::Fließend {
-                    zugkontrolle_anschluss::polarität::Fließend::Gesperrt
-                } else {
-                    zugkontrolle_anschluss::polarität::Fließend::Fließend
-                };
-            Some(Nachricht::StreckenabschnittUmschalten(
-                zugkontrolle_gleis::steuerung::plan::AktionStreckenabschnitt::Strom {
-                    streckenabschnitt: name,
-                    fließend,
-                },
-            ))
-        },
-        Kurve(_id, _steuerung) => {
-            let name = streckenabschnitt_name?;
-            let status = streckenabschnitt?;
-            let fließend =
-                if status.fließend == zugkontrolle_anschluss::polarität::Fließend::Fließend {
-                    zugkontrolle_anschluss::polarität::Fließend::Gesperrt
-                } else {
-                    zugkontrolle_anschluss::polarität::Fließend::Fließend
-                };
-            Some(Nachricht::StreckenabschnittUmschalten(
-                zugkontrolle_gleis::steuerung::plan::AktionStreckenabschnitt::Strom {
-                    streckenabschnitt: name,
-                    fließend,
-                },
-            ))
+            let fließend = if status.fließend == Fließend::Fließend {
+                Fließend::Gesperrt
+            } else {
+                Fließend::Fließend
+            };
+            Some(Nachricht::StreckenabschnittUmschalten(AktionStreckenabschnitt::Strom {
+                streckenabschnitt: name,
+                fließend,
+            }))
         },
         Weiche(id, steuerung) => {
             let richtung = match steuerung.as_ref().map(|weiche| weiche.richtung) {
@@ -479,6 +462,49 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
                 let _id = self.entfernen(gleis_id)?;
                 Ok(())
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use zugkontrolle_anschluss::{OutputSerialisiert, polarität::Polarität};
+    use zugkontrolle_gleis::{
+        gerade::Gerade, kurve::Kurve, steuerung::streckenabschnitt::StreckenabschnittSerialisiert,
+    };
+    use zugkontrolle_id::GleisId;
+    use zugkontrolle_typen::farbe::Farbe;
+
+    use super::{
+        AktionStreckenabschnitt, AnyIdSteuerung, Fließend, Nachricht, StreckenabschnittName,
+        StreckenabschnittStatus, aktion_fahren,
+    };
+
+    #[test]
+    fn gerade_und_kurve_schalten_zugeordneten_streckenabschnitt_um() {
+        let gleise = [
+            AnyIdSteuerung::Gerade(GleisId::<Gerade>::neu().expect("Geraden-Id"), None),
+            AnyIdSteuerung::Kurve(GleisId::<Kurve>::neu().expect("Kurven-Id"), None),
+        ];
+        let name = StreckenabschnittName("Abschnitt".to_owned());
+        let serialisiert = StreckenabschnittSerialisiert::neu_serialisiert(
+            Farbe::default(),
+            OutputSerialisiert::Pin { pin: 1, polarität: Polarität::Normal },
+        );
+        for gleis in gleise {
+            for (alt, erwartet) in
+                [(Fließend::Fließend, Fließend::Gesperrt), (Fließend::Gesperrt, Fließend::Fließend)]
+            {
+                let status = StreckenabschnittStatus::neu(serialisiert.clone(), alt);
+                assert!(matches!(
+                    aktion_fahren(gleis.clone(), Some(name.clone()), Some(&status)),
+                    Some(Nachricht::StreckenabschnittUmschalten(
+                        AktionStreckenabschnitt::Strom { streckenabschnitt, fließend }
+                    )) if streckenabschnitt == name && fließend == erwartet
+                ));
+                assert!(aktion_fahren(gleis.clone(), None, Some(&status)).is_none());
+            }
+            assert!(aktion_fahren(gleis, Some(name.clone()), None).is_none());
         }
     }
 }

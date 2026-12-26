@@ -20,6 +20,7 @@ use zugkontrolle_anschluss::{
     de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
     pcf8574,
     pin::{self, input},
+    polarität::Fließend,
 };
 use zugkontrolle_gleis::{
     gerade::Gerade,
@@ -34,7 +35,7 @@ use zugkontrolle_gleis::{
         },
         plan::{self, IdsSerialisieren, LaufzeitIds, SerialisiertIds, Übersetzen},
         status::{GeschwindigkeitStatus, StreckenabschnittStatus},
-        streckenabschnitt::{self},
+        streckenabschnitt,
     },
     weiche::{
         dreiwege::DreiwegeWeiche, gerade::Weiche, kurve::KurvenWeiche, s_kurve::SKurvenWeiche,
@@ -204,7 +205,6 @@ fn reserviere_anschlüsse<T, S, Ss>(
     laden_fehler: &mut Vec<LadenFehler>,
     bekannte_ids: &mut HashMap<zugkontrolle_id::Repräsentation, GleisId<T>>,
     bekannte_definition_ids: &HashMap<zugkontrolle_id::Repräsentation, DefinitionId<T>>,
-    arg: &<Ss as Reserviere<S>>::MoveArg,
 ) -> (GleisMap<T>, Vec<RSternEintrag>, Anschlüsse)
 where
     T: 'static + MitSteuerung<Steuerung = Option<S>, Serialisiert = Option<Ss>>,
@@ -228,16 +228,13 @@ where
                     },
                 },
             };
-            let (gleis, anschlüsse) = match {
-                *arg;
-                gleis_serialisiert.reserviere(
-                    lager,
-                    anschlüsse,
-                    (),
-                    bekannte_definition_ids,
-                    &mut (),
-                )
-            } {
+            let (gleis, anschlüsse) = match gleis_serialisiert.reserviere(
+                lager,
+                anschlüsse,
+                (),
+                bekannte_definition_ids,
+                &mut (),
+            ) {
                 Wert { anschluss, anschlüsse } => (anschluss, anschlüsse),
                 WertMitWarnungen { anschluss, fehler, anschlüsse } => {
                     laden_fehler.extend(fehler.into_iter().map(LadenFehler::from));
@@ -373,7 +370,6 @@ impl GleiseDatenSerialisiert {
                     laden_fehler,
                     &mut bekannte_ids.$gleise,
                     &bekannte_ids.definitionen.$gleise,
-                    &(),
                 );
                 rstern_elemente.extend(neue_rstern_elemente);
             )*};
@@ -712,10 +708,7 @@ impl ZustandSerialisiert {
                 (
                     name,
                     (
-                        StreckenabschnittStatus::neu(
-                            serialisiert,
-                            zugkontrolle_anschluss::polarität::Fließend::Gesperrt,
-                        ),
+                        StreckenabschnittStatus::neu(serialisiert, Fließend::Gesperrt),
                         geschwindigkeit,
                     ),
                 )
@@ -915,6 +908,7 @@ mod test {
     use zugkontrolle_anschluss::{
         InputSerialisiert, Lager, OutputSerialisiert,
         de_serialisieren::Anschlüsse,
+        level::Level,
         polarität::{Fließend, Polarität},
         trigger::Trigger,
     };
@@ -1125,7 +1119,7 @@ mod test {
 
         zustand.modell_status(&Ereignis::Status(Status::Kontakt {
             name: "Kontakt".to_owned(),
-            level: zugkontrolle_anschluss::level::Level::High,
+            level: Level::High,
         }));
         let kontakt_level = zustand
             .gleise
@@ -1133,7 +1127,7 @@ mod test {
             .values()
             .find_map(|(gleis, _rectangle)| gleis.steuerung.as_ref()?.level)
             .expect("Kontakt-Level aktualisiert");
-        assert_eq!(kontakt_level, zugkontrolle_anschluss::level::Level::High);
+        assert_eq!(kontakt_level, Level::High);
     }
 
     #[test]
@@ -1145,9 +1139,15 @@ mod test {
 
         let daten = zustand.laden_daten();
         assert_eq!(daten.geschwindigkeiten.len(), 1);
-        assert_eq!(daten.geschwindigkeiten[0].0, geschwindigkeit_name());
+        assert_eq!(
+            daten.geschwindigkeiten.first().expect("Geschwindigkeit vorhanden").0,
+            geschwindigkeit_name()
+        );
         assert_eq!(daten.streckenabschnitte.len(), 1);
-        assert_eq!(daten.streckenabschnitte[0].0, streckenabschnitt_name());
+        assert_eq!(
+            daten.streckenabschnitte.first().expect("Streckenabschnitt vorhanden").0,
+            streckenabschnitt_name()
+        );
         assert!(matches!(
             daten.gleis_steuerungen.as_slice(),
             [AnyIdSteuerungSerialisiert::Gerade(_, Some(kontakt))]
