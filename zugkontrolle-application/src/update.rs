@@ -9,7 +9,7 @@ use async_io::Timer;
 use iced::Task;
 use zugkontrolle_anschluss::{OutputSerialisiert, polarität::Fließend};
 use zugkontrolle_gleis::{
-    id::{AnyDefinitionIdSteuerung, AnyId, AnyIdSteuerungSerialisiert},
+    id::{AnyDefinitionIdSteuerung, AnyId, AnyIdSteuerungSerialisiert, mit_any_id},
     steuerung::{
         geschwindigkeit::{self, GeschwindigkeitSerialisiert},
         plan::{AktionMitIds, Einstellungen},
@@ -143,8 +143,16 @@ impl Zugkontrolle {
                 )))));
                 let status = StreckenabschnittStatus::neu(serialisiert, Fließend::Gesperrt);
                 self.streckenabschnitt_aktuell = Some((name.clone(), farbe));
-                let _ = self.gleise.streckenabschnitt_hinzufügen(name, status, geschwindigkeit);
+                let name_text = name.0.clone();
+                let ersetzt =
+                    self.gleise.streckenabschnitt_hinzufügen(name, status, geschwindigkeit);
                 self.gleise.modell_ereignis(&zugkontrolle_modell::Ereignis::Status(modell_status));
+                if ersetzt.is_some() {
+                    self.aktualisiere_message_box(Some(MessageBox {
+                        titel: format!("Streckenabschnitt {name_text} anpassen"),
+                        nachricht: format!("Streckenabschnitt {name_text} angepasst."),
+                    }));
+                }
             },
             Err(fehler) => self.aktualisiere_message_box(Some(MessageBox {
                 titel: format!("Streckenabschnitt {} hinzufügen", name.0),
@@ -256,6 +264,32 @@ impl Zugkontrolle {
     }
 }
 
+/// Erzeuge die Bestätigung für die neue Steuerung eines Gleises.
+fn gleis_steuerung_bestätigung(gleis: &AnyIdSteuerungSerialisiert) -> Option<MessageBox> {
+    let art = match gleis {
+        AnyIdSteuerungSerialisiert::Gerade(_, _) | AnyIdSteuerungSerialisiert::Kurve(_, _) => {
+            "Kontakt"
+        },
+        AnyIdSteuerungSerialisiert::Weiche(_, _)
+        | AnyIdSteuerungSerialisiert::DreiwegeWeiche(_, _)
+        | AnyIdSteuerungSerialisiert::KurvenWeiche(_, _)
+        | AnyIdSteuerungSerialisiert::SKurvenWeiche(_, _)
+        | AnyIdSteuerungSerialisiert::Kreuzung(_, _) => "Weiche",
+    };
+    macro_rules! bestätigung {
+        ($_id:expr, $steuerung:expr) => {
+            $steuerung.as_ref().map(|steuerung| {
+                let name = &steuerung.name.0;
+                MessageBox {
+                    titel: format!("{art} {name} anpassen"),
+                    nachricht: format!("{art} {name} angepasst."),
+                }
+            })
+        };
+    }
+    mit_any_id!({}, [AnyIdSteuerungSerialisiert => id, steuerung] gleis => bestätigung!())
+}
+
 impl Zugkontrolle {
     /// Füge ein neues Gleis an der gewünschten Höhe hinzu.
     pub fn gleis_hinzufügen(
@@ -312,6 +346,11 @@ impl Zugkontrolle {
     ) {
         match ergebnis {
             Ok(status) => {
+                let bestätigung = if matches!(self.gleise.hat_steuerung(gleis.id()), Ok(true)) {
+                    gleis_steuerung_bestätigung(&gleis)
+                } else {
+                    None
+                };
                 if let Err(fehler) = self.gleise.steuerung_kopie_aktualisieren(gleis) {
                     self.aktualisiere_message_box(Some(MessageBox {
                         titel: "Gleis entfernt!".to_owned(),
@@ -322,6 +361,9 @@ impl Zugkontrolle {
                 self.aktualisiere_auswahlzustand(None);
                 if let Some(status) = status {
                     self.gleise.modell_ereignis(&zugkontrolle_modell::Ereignis::Status(status));
+                }
+                if let Some(bestätigung) = bestätigung {
+                    self.aktualisiere_message_box(Some(bestätigung));
                 }
             },
             Err(fehler) => self.aktualisiere_message_box(Some(MessageBox {
@@ -415,8 +457,18 @@ impl Zugkontrolle {
                     serialisiert.clone(),
                 )))));
                 let status = GeschwindigkeitStatus::neu(serialisiert, 0, None);
-                let _ = self.gleise.geschwindigkeit_hinzufügen(name, status);
+                let name_text = name.0.clone();
+                let ersetzt = self.gleise.geschwindigkeit_hinzufügen(name, status);
                 self.gleise.modell_ereignis(&zugkontrolle_modell::Ereignis::Status(modell_status));
+                if let Some(bisher) = ersetzt {
+                    self.aktualisiere_message_box(Some(MessageBox {
+                        titel: format!("Geschwindigkeit {name_text} anpassen"),
+                        nachricht: format!(
+                            "Geschwindigkeit {name_text} angepasst: {}",
+                            bisher.serialisiert
+                        ),
+                    }));
+                }
             },
             Err(fehler) => self.aktualisiere_message_box(Some(MessageBox {
                 titel: format!("Geschwindigkeit {} hinzufügen", name.0),
