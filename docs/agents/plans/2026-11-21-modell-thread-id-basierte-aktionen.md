@@ -291,14 +291,14 @@ Umsetzungsreihenfolge: **A → B → C → (D und E, parallel möglich) → F**.
 - [x] `cargo clippy --workspace --all-targets` and `cargo test --workspace` complete successfully.
 
 **Manual Verification**:
-- [ ] Fahren-Modus: Geschwindigkeit, Umdrehen, Fahrtrichtung bedienen; Anzeige folgt dem Status, GUI bleibt bedienbar.
+- [x] Fahren-Modus: Geschwindigkeit, Umdrehen, Fahrtrichtung bedienen; Anzeige folgt dem Status, GUI bleibt bedienbar.
   1. Geschwindigkeit mit Anschlüssen anlegen, Streckenabschnitt zuordnen.
   2. Regler, "Umdrehen" und Fahrtrichtung bedienen; Anschlüsse/Anzeige beobachten.
-- [ ] Weiche anklicken: schaltet, Richtungsanzeige aktualisiert sich; Streckenabschnitt per Klick umschalten; Kontakt auslösen aktualisiert die Level-Anzeige.
-- [ ] Anschlüsse eines Gleises anpassen (inkl. absichtlich belegter Pin ⇒ Fehlermeldung, alter Zustand bleibt).
-- [ ] Speichern, Anwendung neu starten, Laden: Anzeige/Pläne/Anschlüsse wie zuvor; Datei mit belegtem Pin liefert Ladefehler.
-- [ ] Alte (v4-)Datei mit Plan laden: Plan wird übernommen.
-- [ ] Beenden der Anwendung gibt die Pins frei (kein Hängen).
+- [x] Weiche anklicken: schaltet, Richtungsanzeige aktualisiert sich; Streckenabschnitt per Klick umschalten; Kontakt auslösen aktualisiert die Level-Anzeige.
+- [x] Anschlüsse eines Gleises anpassen (inkl. absichtlich belegter Pin ⇒ Fehlermeldung, alter Zustand bleibt).
+- [x] Speichern, Anwendung neu starten, Laden: Anzeige/Pläne/Anschlüsse wie zuvor; Datei mit belegtem Pin liefert Ladefehler.
+- [x] Alte (v4-)Datei mit Plan laden: Plan wird übernommen.
+- [x] Beenden der Anwendung gibt die Pins frei (kein Hängen).
 
 ---
 
