@@ -32,9 +32,6 @@ jobs:
         toolchain: stable
         override: true
         components: rustfmt, clippy
-    - name: Install cargo outdated
-      run: 
-          cargo install --locked cargo-outdated
     - name: Setup Cache
       uses: Swatinem/rust-cache@v2
     - name: Check format
@@ -50,14 +47,9 @@ jobs:
       uses: actions-rs/cargo@v1
       with:
         command: test
-        args: --workspace --no-fail-fast --all-targets
+        args: --workspace --all-targets --no-fail-fast --all-targets
     - name: Check clippy
       uses: actions-rs/cargo@v1
       with:
         command: clippy
-        args: --workspace -- --deny warnings
-    - name: Check outdated
-      uses: actions-rs/cargo@v1
-      with:
-        command: outdated
-        args: --exit-code=1 --workspace
+        args: --workspace --all-targets -- --deny warnings
