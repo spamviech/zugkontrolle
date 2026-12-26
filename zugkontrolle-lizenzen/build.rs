@@ -1,16 +1,18 @@
-//! Build-Script für zugkontrolle-widget: Query das build-target.
+//! Build-Script für zugkontrolle-lizenzen: Übergabe des Build-Targets.
 
-use std::env;
+use std::{env, error::Error, fs, path::PathBuf};
 
 use cargo_metadata::{Metadata, MetadataCommand};
 
-fn main() {
-    // Make the current target available in normal modules.
-    let zugkontrolle_target = env::var("TARGET").unwrap_or_else(|error| {
-        println!("cargo::warning=Error reading TARGET environment variable:\n{error}");
-        String::from("zugkontrolle-unbekanntes-target")
-    });
-    println!("cargo::rustc-cfg=zugkontrolle_target=\"{zugkontrolle_target}\"");
+fn main() -> Result<(), Box<dyn Error>> {
+    // TARGET belongs to this crate, unlike the host target of the proc-macro crate.
+    let target = env::var("TARGET")?;
+    let ausgabe =
+        PathBuf::from(env::var_os("OUT_DIR").ok_or("OUT_DIR fehlt")?).join("target_lizenzen.rs");
+    fs::write(
+        ausgabe,
+        format!("zugkontrolle_lizenzen_macros::target_crate_lizenzen!({target:?})"),
+    )?;
     println!("cargo::rerun-if-env-changed=TARGET");
     // Make the current workspace root available in normal modules.
     let workspace_root = match MetadataCommand::new().exec() {
@@ -35,4 +37,5 @@ fn main() {
     println!("cargo::rustc-env=zugkontrolle_workspace_root={workspace_root}");
     println!("cargo::rerun-if-changed=Cargo.toml");
     println!("cargo::rerun-if-changed={workspace_root}/Cargo.toml");
+    Ok(())
 }
