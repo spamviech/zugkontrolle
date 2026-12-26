@@ -282,7 +282,7 @@ version = "3.0.0"
 
 [workspace.dependencies.zugkontrolle-modell]
 path = "zugkontrolle-modell"
-version = "3.0.0"
+version = "1.0.0"
 
 [workspace.dependencies.zugkontrolle-id]
 path = "zugkontrolle-id"
@@ -290,11 +290,11 @@ version = "1.1.0"
 
 [workspace.dependencies.zugkontrolle-lizenzen]
 path = "zugkontrolle-lizenzen"
-version = "2.0.0"
+version = "2.0.1"
 
 [workspace.dependencies.zugkontrolle-lizenzen-macros]
 path = "zugkontrolle-lizenzen-macros"
-version = "1.0.0"
+version = "2.0.0"
 features = []
 
 [workspace.dependencies.zugkontrolle-macros]

@@ -4442,7 +4442,7 @@ dependencies = [
 
 [[package]]
 name = "zugkontrolle-lizenzen"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "cargo_metadata",
  "zugkontrolle-lizenzen-macros",
@@ -4451,7 +4451,7 @@ dependencies = [
 
 [[package]]
 name = "zugkontrolle-lizenzen-macros"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "cargo_metadata",
  "proc-macro2",
@@ -4472,7 +4472,7 @@ dependencies = [
 
 [[package]]
 name = "zugkontrolle-modell"
-version = "3.0.0"
+version = "1.0.0"
 dependencies = [
  "either",
  "log",
