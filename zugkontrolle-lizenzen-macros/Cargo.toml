@@ -1,6 +1,6 @@
 [package]
 name = "zugkontrolle-lizenzen-macros"
-version = "1.0.0"
+version = "2.0.0"
 authors.workspace = true
 readme.workspace = true
 edition.workspace = true
@@ -27,6 +27,7 @@ workspace = true
 cargo_metadata.workspace = true
 proc-macro2.workspace = true
 quote.workspace = true
+syn.workspace = true
 
 [build-dependencies]
 cargo_metadata.workspace = true

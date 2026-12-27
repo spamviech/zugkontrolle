@@ -20,12 +20,24 @@ use iced_core::{
 
 use crate::flat_map::FlatMap;
 
+#[cfg(test)]
+#[cfg(debug_assertions)]
+mod test;
+
 /// Erzeuge ein [`Element`] ausgehend vom aktuellen [`Zustand`].
 type ElementFn<'a, Zustand, Intern, Thema, R> =
     Box<dyn 'a + Fn(&Zustand) -> Element<'a, Intern, Thema, R>>;
 /// Konvertiere eine [`Intern`]e Nachricht zu einer [`Extern`]en Nachricht,
 /// bei potentieller Mutation des Zustandes.
 type MapFn<'a, Zustand, Intern, Extern> = Box<dyn 'a + Fn(Intern, &mut Zustand) -> Vec<Extern>>;
+
+/// Persistenter Zustand und zuletzt übergebener Initialwert.
+struct GespeicherterZustand<Zustand> {
+    /// Zuletzt übergebener Initialwert.
+    initial: Zustand,
+    /// Aktuell bearbeiteter Zustand.
+    aktuell: Zustand,
+}
 
 /// Ein Hilfs-[`Widget`], dass eine Konvertierung einer internen Nachricht in eine externe Nachricht
 /// mit potentieller Mutation eines Zustands erlaubt.
@@ -82,11 +94,13 @@ where
     }
 
     fn layout(&mut self, tree: &mut Tree, renderer: &R, limits: &layout::Limits) -> layout::Node {
-        self.element.as_widget_mut().layout(
-            tree.children.first_mut().expect("Tree has one child."),
-            renderer,
-            limits,
-        )
+        // A new view recreates this widget from its initial value, while the actual
+        // edited state remains in the tree. Rebuild the element from that state.
+        let zustand = &tree.state.downcast_ref::<GespeicherterZustand<Zustand>>().aktuell;
+        self.element = (self.erzeuge_element)(zustand);
+        let child = tree.children.first_mut().expect("Tree has one child.");
+        child.diff(self.element.as_widget());
+        self.element.as_widget_mut().layout(child, renderer, limits)
     }
 
     fn draw(
@@ -115,11 +129,14 @@ where
     }
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Zustand>()
+        tree::Tag::of::<GespeicherterZustand<Zustand>>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::Some(Box::new(self.initialer_zustand.clone()))
+        tree::State::Some(Box::new(GespeicherterZustand {
+            initial: self.initialer_zustand.clone(),
+            aktuell: self.initialer_zustand.clone(),
+        }))
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -127,7 +144,13 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
-        self.element.as_widget().diff(tree.children.first_mut().expect("Tree has one child."));
+        let zustand = tree.state.downcast_mut::<GespeicherterZustand<Zustand>>();
+        if zustand.initial != self.initialer_zustand {
+            zustand.initial = self.initialer_zustand.clone();
+            zustand.aktuell = self.initialer_zustand.clone();
+        }
+        let element = (self.erzeuge_element)(&zustand.aktuell);
+        tree.children.first_mut().expect("Tree has one child.").diff(element.as_widget());
     }
 
     fn operate(
@@ -187,7 +210,7 @@ where
 
         *shell.input_method_mut() = local_shell.input_method().clone();
 
-        let zustand = tree.state.downcast_mut::<Zustand>();
+        let zustand = &mut tree.state.downcast_mut::<GespeicherterZustand<Zustand>>().aktuell;
         let alter_zustand = zustand.clone();
         for intern in local_messages.drain(..) {
             let message = (self.mapper)(intern, zustand);
@@ -240,7 +263,8 @@ where
                 translation,
             )
             .map(|overlay| {
-                let zustand = tree.state.downcast_mut::<Zustand>();
+                let zustand =
+                    &mut tree.state.downcast_mut::<GespeicherterZustand<Zustand>>().aktuell;
                 overlay::Element::new(Box::new(OverlayMapMitZustand::neu(
                     overlay,
                     &self.mapper,

@@ -15,7 +15,7 @@ use iced::{
     },
 };
 use log::error;
-use nonempty::{NonEmpty, nonempty};
+use nonempty::nonempty;
 use rstar::{
     RTree, RTreeObject as _,
     primitives::{GeomWithData, Rectangle},
@@ -24,6 +24,7 @@ use thiserror::Error;
 use zugkontrolle_anschluss::{
     Fehler, Lager,
     de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
+    level::Level,
     polarität::Fließend,
 };
 use zugkontrolle_gleis::{
@@ -35,10 +36,16 @@ use zugkontrolle_gleis::{
     kreuzung::Kreuzung,
     kurve::Kurve,
     steuerung::{
-        aktualisieren::{MitSteuerung, SomeAktualisierenSender},
-        geschwindigkeit::{self, Geschwindigkeit},
-        plan::{self, Plan},
-        streckenabschnitt::{self, Streckenabschnitt},
+        aktualisieren::MitSteuerung,
+        geschwindigkeit,
+        kontakt::KontaktAnzeige,
+        plan::{self, PlanMitIds},
+        status::{
+            GeschwindigkeitStatus, KontaktStatus, StreckenabschnittStatus, WeicheStatus,
+            WeichenStatusRichtung,
+        },
+        streckenabschnitt,
+        weiche::{Name as WeicheName, WeicheSerialisiert},
     },
     weiche::{
         dreiwege::DreiwegeWeiche, gerade::Weiche, kurve::KurvenWeiche, s_kurve::SKurvenWeiche,
@@ -46,6 +53,7 @@ use zugkontrolle_gleis::{
     zugtyp::Zugtyp,
 };
 use zugkontrolle_id::{GleisId, eindeutig::KeineIdVerfügbar};
+use zugkontrolle_modell::{Ereignis, LadenDaten, Status};
 use zugkontrolle_typen::{
     Innerhalb, Transparenz, Zeichnen,
     canvas::{
@@ -100,41 +108,36 @@ erzeuge_any_enum! {
 impl<T> Serialisiere<GleisSerialisiert<T>> for Gleis<T>
 where
     T: MitSteuerung,
-    <T as MitSteuerung>::Steuerung: Serialisiere<<T as MitSteuerung>::Serialisiert>,
 {
     fn serialisiere(&self) -> GleisSerialisiert<T> {
         GleisSerialisiert {
             definition: self.definition.repräsentation(),
             position: self.position.clone(),
-            steuerung: self.steuerung.serialisiere(),
+            steuerung: T::serialisiere_kopie(&self.steuerung),
             streckenabschnitt: self.streckenabschnitt.clone(),
         }
     }
 
     fn anschlüsse(self) -> Anschlüsse {
-        self.steuerung.anschlüsse()
+        Anschlüsse::default()
     }
 }
 
 impl<T> Reserviere<Gleis<T>> for GleisSerialisiert<T>
 where
     T: 'static + MitSteuerung,
-    <T as MitSteuerung>::Serialisiert: Reserviere<<T as MitSteuerung>::Steuerung, RefArg = ()>,
 {
-    type MoveArg =
-        <<T as MitSteuerung>::Serialisiert as Reserviere<<T as MitSteuerung>::Steuerung>>::MoveArg;
-    type MutRefArg = <<T as MitSteuerung>::Serialisiert as Reserviere<
-        <T as MitSteuerung>::Steuerung,
-    >>::MutRefArg;
+    type MoveArg = ();
+    type MutRefArg = ();
     type RefArg = HashMap<zugkontrolle_id::Repräsentation, DefinitionId<T>>;
 
     fn reserviere(
         self,
-        lager: &mut Lager,
+        _lager: &mut Lager,
         anschlüsse: Anschlüsse,
-        move_arg: Self::MoveArg,
+        _move_arg: Self::MoveArg,
         ref_arg: &Self::RefArg,
-        mut_ref_arg: &mut Self::MutRefArg,
+        _mut_ref_arg: &mut Self::MutRefArg,
     ) -> Ergebnis<Gleis<T>> {
         let GleisSerialisiert {
             definition,
@@ -152,25 +155,22 @@ where
                 anschlüsse,
             };
         };
-        steuerung_serialisiert
-            .reserviere(lager, anschlüsse, move_arg, &(), mut_ref_arg)
-            .konvertiere(|steuerung| Gleis {
-                definition: id.clone(),
-                position,
-                steuerung,
-                streckenabschnitt,
-            })
+        let steuerung = T::kopie_von_serialisiert(&steuerung_serialisiert);
+        Ergebnis::Wert {
+            anschluss: Gleis { definition: id.clone(), position, steuerung, streckenabschnitt },
+            anschlüsse,
+        }
     }
 }
 
-/// Streckenabschnitte und ihre Namen.
+/// Streckenabschnitte und ihre GUI-Statuskopien.
 pub(crate) type StreckenabschnittMap =
-    HashMap<streckenabschnitt::Name, (Streckenabschnitt, Option<geschwindigkeit::Name>)>;
-/// Geschwindigkeiten und ihre Namen.
-type GeschwindigkeitMap = HashMap<geschwindigkeit::Name, Geschwindigkeit>;
+    HashMap<streckenabschnitt::Name, (StreckenabschnittStatus, Option<geschwindigkeit::Name>)>;
+/// Geschwindigkeiten und ihre GUI-Statuskopien.
+type GeschwindigkeitMap = HashMap<geschwindigkeit::Name, GeschwindigkeitStatus>;
 
 /// Alle [Gleise](Gleis), [Geschwindigkeiten](Geschwindigkeit),
-/// [`Streckenabschnitte`](Streckenabschnitt), [Pläne](Plan),
+/// [`Streckenabschnitte`](Streckenabschnitt), [Pläne](PlanMitIds),
 /// sowie der verwendete [`Zugtyp`].
 #[derive(Debug)]
 pub(crate) struct Zustand {
@@ -178,12 +178,18 @@ pub(crate) struct Zustand {
     zugtyp: Zugtyp,
     /// Aktuell bekannte Geschwindigkeiten.
     geschwindigkeiten: GeschwindigkeitMap,
-    /// Aktuell bekannte Streckenabschnitte.
+    /// Aktuell bekannte Streckenabschnitte samt kopiertem Laufzeitstatus.
     streckenabschnitte: StreckenabschnittMap,
+    /// Kopierter Laufzeitstatus bekannter Weichen.
+    weichen_status: HashMap<String, WeicheStatus>,
+    /// Kopierter Laufzeitstatus bekannter Kontakte.
+    kontakt_status: HashMap<String, KontaktStatus>,
     /// Aktuell bekannte Gleise.
     gleise: GleiseDaten,
     /// Aktuell bekannte Pläne.
-    pläne: HashMap<plan::Name, Plan>,
+    ///
+    /// Pläne referenzieren Steuerungen nur über Laufzeit-Ids und Namen.
+    pläne: HashMap<plan::Name, PlanMitIds>,
 }
 
 /// Die gesuchte [`Geschwindigkeit`] wurde entfernt.
@@ -201,8 +207,107 @@ impl Zustand {
             zugtyp,
             geschwindigkeiten: GeschwindigkeitMap::new(),
             streckenabschnitte: StreckenabschnittMap::new(),
+            weichen_status: HashMap::new(),
+            kontakt_status: HashMap::new(),
             gleise: GleiseDaten::neu(),
             pläne: HashMap::new(),
+        }
+    }
+
+    /// Aktualisiere die GUI-Kopie aus einem Modell-Ereignis.
+    pub(crate) fn modell_status(&mut self, ereignis: &Ereignis) {
+        match ereignis {
+            Ereignis::Status(status) => match status {
+                Status::Geschwindigkeit { name, wert, fahrtrichtung } => {
+                    self.status_geschwindigkeit(name, *wert, *fahrtrichtung);
+                },
+                Status::Streckenabschnitt { name, fließend } => {
+                    self.status_streckenabschnitt(name, *fließend);
+                },
+                Status::Weiche { name, richtung } => {
+                    self.status_weiche(name, *richtung);
+                },
+                Status::Kontakt { name, level } => {
+                    self.status_kontakt(name, *level);
+                },
+            },
+            Ereignis::AusführungBeendet { id: _, ergebnis: _ } => {},
+        }
+    }
+
+    /// Übernehme Geschwindigkeit und Fahrtrichtung in die Anzeigekopie.
+    fn status_geschwindigkeit(
+        &mut self,
+        name: &geschwindigkeit::Name,
+        wert: u8,
+        fahrtrichtung: Option<geschwindigkeit::Fahrtrichtung>,
+    ) {
+        if let Some(kopie) = self.geschwindigkeiten.get_mut(name) {
+            kopie.wert = wert;
+            kopie.fahrtrichtung = fahrtrichtung;
+        }
+    }
+
+    /// Übernehme den Stromzustand in die Anzeigekopie des Streckenabschnitts.
+    fn status_streckenabschnitt(&mut self, name: &streckenabschnitt::Name, fließend: bool) {
+        if let Some((kopie, _geschwindigkeit)) = self.streckenabschnitte.get_mut(name) {
+            kopie.fließend = if fließend { Fließend::Fließend } else { Fließend::Gesperrt };
+        }
+    }
+
+    /// Übernehme den Weichenstatus und aktualisiere die zugehörigen Gleiskopien.
+    fn status_weiche(&mut self, name: &WeicheName, richtung: Option<WeichenStatusRichtung>) {
+        let status = WeicheStatus { name: name.clone(), richtung };
+        let _ = self.weichen_status.insert(name.0.clone(), status);
+
+        if let Some(WeichenStatusRichtung::Gerade(neue_richtung)) = richtung {
+            aktualisiere_weichen_status(&mut self.gleise.weichen, name, |ziel| {
+                *ziel = neue_richtung;
+            });
+            aktualisiere_weichen_status(&mut self.gleise.s_kurven_weichen, name, |ziel| {
+                *ziel = neue_richtung;
+            });
+            aktualisiere_weichen_status(&mut self.gleise.kreuzungen, name, |ziel| {
+                *ziel = neue_richtung;
+            });
+        }
+        if let Some(WeichenStatusRichtung::Kurve(neue_richtung)) = richtung {
+            aktualisiere_weichen_status(&mut self.gleise.kurven_weichen, name, |ziel| {
+                *ziel = neue_richtung;
+            });
+        }
+        if let Some(WeichenStatusRichtung::Dreiwege(neue_richtung)) = richtung {
+            aktualisiere_weichen_status(&mut self.gleise.dreiwege_weichen, name, |ziel| {
+                ziel.aktuelle_richtung = neue_richtung;
+            });
+        }
+    }
+
+    /// Übernehme den Kontaktpegel in die Status- und Gleiskopien.
+    fn status_kontakt(&mut self, name: &str, level: Level) {
+        if let Some(kopie) = self.kontakt_status.get_mut(name) {
+            kopie.level = Some(level);
+        }
+        aktualisiere_kontakt_status(&mut self.gleise.geraden, name, level);
+        aktualisiere_kontakt_status(&mut self.gleise.kurven, name, level);
+    }
+
+    /// Erzeuge die Hardware-Beschreibungen für den Modell-Thread.
+    pub(crate) fn laden_daten(&self) -> LadenDaten {
+        LadenDaten {
+            geschwindigkeiten: self
+                .geschwindigkeiten
+                .iter()
+                .map(|(name, status)| (name.clone(), status.serialisiert.clone()))
+                .collect(),
+            streckenabschnitte: self
+                .streckenabschnitte
+                .iter()
+                .map(|(name, (status, geschwindigkeit))| {
+                    (name.clone(), status.serialisiert.clone(), geschwindigkeit.clone())
+                })
+                .collect(),
+            gleis_steuerungen: self.gleise.steuerungen_serialisiert(),
         }
     }
 
@@ -211,24 +316,26 @@ impl Zustand {
         &self.zugtyp
     }
 
-    /// Erhalte die aktuell bekannten [Geschwindigkeiten](Geschwindigkeit).
-    pub(crate) fn geschwindigkeiten(&self) -> &GeschwindigkeitMap {
+    /// Erhalte die GUI-Kopien aller Geschwindigkeiten.
+    pub(crate) fn geschwindigkeits_status(
+        &self,
+    ) -> &HashMap<geschwindigkeit::Name, GeschwindigkeitStatus> {
         &self.geschwindigkeiten
     }
 
-    /// Erhalte eine Referenz der [Geschwindigkeit] mit Name `name`.
-    pub(crate) fn geschwindigkeit(
+    /// Erhalte die GUI-Kopie einer Geschwindigkeit.
+    pub(crate) fn geschwindigkeit_status(
         &self,
         name: &geschwindigkeit::Name,
-    ) -> Result<&Geschwindigkeit, GeschwindigkeitEntferntFehler> {
+    ) -> Result<&GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
         self.geschwindigkeiten.get(name).ok_or_else(|| GeschwindigkeitEntferntFehler(name.clone()))
     }
 
-    /// Erhalte eine veränderliche Referenz der [Geschwindigkeit] mit Name `name`.
+    /// Erhalte eine veränderliche GUI-Kopie einer Geschwindigkeit.
     pub(crate) fn geschwindigkeit_mut(
         &mut self,
         name: &geschwindigkeit::Name,
-    ) -> Result<&mut Geschwindigkeit, GeschwindigkeitEntferntFehler> {
+    ) -> Result<&mut GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
         self.geschwindigkeiten
             .get_mut(name)
             .ok_or_else(|| GeschwindigkeitEntferntFehler(name.clone()))
@@ -241,9 +348,9 @@ impl Zustand {
     pub(crate) fn geschwindigkeit_hinzufügen(
         &mut self,
         name: geschwindigkeit::Name,
-        geschwindigkeit: Geschwindigkeit,
-    ) -> Option<Geschwindigkeit> {
-        self.geschwindigkeiten.insert(name, geschwindigkeit)
+        status: GeschwindigkeitStatus,
+    ) -> Option<GeschwindigkeitStatus> {
+        self.geschwindigkeiten.insert(name, status)
     }
 
     /// Entferne eine [Geschwindigkeit] mit Name `name` und gebe sie zurück.
@@ -254,7 +361,7 @@ impl Zustand {
     pub(crate) fn geschwindigkeit_entfernen(
         &mut self,
         name: &geschwindigkeit::Name,
-    ) -> Result<Geschwindigkeit, GeschwindigkeitEntferntFehler> {
+    ) -> Result<GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
         for (_streckenabschnitt, geschwindigkeit) in self.streckenabschnitte.values_mut() {
             if Some(name) == geschwindigkeit.as_ref() {
                 *geschwindigkeit = None;
@@ -265,20 +372,19 @@ impl Zustand {
             .ok_or_else(|| GeschwindigkeitEntferntFehler(name.clone()))
     }
 
-    /// Erhalte die aktuell bekannten [Streckenabschnitte](Streckenabschnitt).
-    pub(crate) fn streckenabschnitte(&self) -> &StreckenabschnittMap {
+    /// Erhalte die GUI-Kopien aller Streckenabschnitte.
+    pub(crate) fn streckenabschnitt_status_map(&self) -> &StreckenabschnittMap {
         &self.streckenabschnitte
     }
 
-    /// Erhalte eine Referenz des [Streckenabschnittes](Streckenabschnitt)
-    /// und der assoziierten [Geschwindigkeit] mit Name `name`.
-    pub(crate) fn streckenabschnitt(
+    /// Erhalte die GUI-Kopie eines Streckenabschnitts.
+    pub(crate) fn streckenabschnitt_status(
         &self,
         name: &streckenabschnitt::Name,
-    ) -> Result<&(Streckenabschnitt, Option<geschwindigkeit::Name>), StreckenabschnittEntferntFehler>
-    {
+    ) -> Result<&StreckenabschnittStatus, StreckenabschnittEntferntFehler> {
         self.streckenabschnitte
             .get(name)
+            .map(|(status, _)| status)
             .ok_or_else(|| StreckenabschnittEntferntFehler(name.clone()))
     }
 
@@ -288,7 +394,7 @@ impl Zustand {
         &mut self,
         name: &streckenabschnitt::Name,
     ) -> Result<
-        &mut (Streckenabschnitt, Option<geschwindigkeit::Name>),
+        &mut (StreckenabschnittStatus, Option<geschwindigkeit::Name>),
         StreckenabschnittEntferntFehler,
     > {
         self.streckenabschnitte
@@ -303,10 +409,10 @@ impl Zustand {
     pub(crate) fn streckenabschnitt_hinzufügen(
         &mut self,
         name: streckenabschnitt::Name,
-        streckenabschnitt: Streckenabschnitt,
+        status: StreckenabschnittStatus,
         geschwindigkeit: Option<geschwindigkeit::Name>,
-    ) -> Option<(Streckenabschnitt, Option<geschwindigkeit::Name>)> {
-        self.streckenabschnitte.insert(name, (streckenabschnitt, geschwindigkeit))
+    ) -> Option<(StreckenabschnittStatus, Option<geschwindigkeit::Name>)> {
+        self.streckenabschnitte.insert(name, (status, geschwindigkeit))
     }
 
     /// Entferne einen [Streckenabschnitt] mit Name `name` und gebe sie zurück.
@@ -317,8 +423,10 @@ impl Zustand {
     pub(crate) fn streckenabschnitt_entfernen(
         &mut self,
         name: &streckenabschnitt::Name,
-    ) -> Result<(Streckenabschnitt, Option<geschwindigkeit::Name>), StreckenabschnittEntferntFehler>
-    {
+    ) -> Result<
+        (StreckenabschnittStatus, Option<geschwindigkeit::Name>),
+        StreckenabschnittEntferntFehler,
+    > {
         self.gleise.entferne_streckenabschnitt(name);
         self.streckenabschnitte
             .remove(name)
@@ -387,18 +495,16 @@ impl Zustand {
         self.gleise.setze_streckenabschnitt(gleis_id.into(), streckenabschnitt)
     }
 
-    /// Aktualisiere die Steuerung für ein [`Gleis`].
+    /// Aktualisiere die GUI-Kopie der Steuerung eines Gleises.
     ///
     /// ## Errors
     ///
-    /// Es wurde kein zur [`GleisId`](crate::gleise::id::GleisId) gehörendes Gleis gefunden.
+    /// Das Gleis wurde nicht gefunden.
     pub(crate) fn steuerung_aktualisieren(
         &mut self,
-        lager: &mut Lager,
         gleis_steuerung: AnyIdSteuerungSerialisiert,
-        sender: SomeAktualisierenSender,
-    ) -> Result<(), Box<SteuerungAktualisierenFehler>> {
-        self.gleise.steuerung_aktualisieren(lager, gleis_steuerung, sender)
+    ) -> Result<(), GleisNichtGefunden> {
+        self.gleise.steuerung_aktualisieren(gleis_steuerung)
     }
 
     /// Sind für ein Gleis Anschlüsse definiert?
@@ -437,12 +543,18 @@ impl Zustand {
     pub(crate) fn gleis_an_position(&self, canvas_pos: Vektor) -> Option<GleisAnPosition<'_>> {
         let (id_steuerung, position, winkel, streckenabschnitt_id) =
             self.gleise.gleis_an_position(&self.zugtyp, canvas_pos)?;
-        let streckenabschnitt = streckenabschnitt_id.and_then(|streckenabschnitt_name| {
+        let streckenabschnitt = streckenabschnitt_id.clone().and_then(|streckenabschnitt_name| {
             self.streckenabschnitte
                 .get(&streckenabschnitt_name)
-                .map(|(streckenabschnitt, _geschwindigkeit_name)| streckenabschnitt)
+                .map(|(status, _geschwindigkeit_name)| status)
         });
-        Some(GleisAnPosition { id_steuerung, position, winkel, streckenabschnitt })
+        Some(GleisAnPosition {
+            id_steuerung,
+            position,
+            winkel,
+            streckenabschnitt_name: streckenabschnitt_id,
+            streckenabschnitt,
+        })
     }
 }
 
@@ -455,12 +567,47 @@ pub(crate) struct GleisAnPosition<'t> {
     pub position: Vektor,
     /// Winkel.
     pub winkel: Winkel,
+    /// Name des zugeordneten Streckenabschnitts.
+    pub streckenabschnitt_name: Option<streckenabschnitt::Name>,
     /// Streckenabschnitt.
-    pub streckenabschnitt: Option<&'t Streckenabschnitt>,
+    pub streckenabschnitt: Option<&'t StreckenabschnittStatus>,
 }
 
 /// Alle Gleise, sowie das Rechteck zum speichern im [`RStern`] mit ihrer Id.
 type GleisMap<T> = HashMap<GleisId<T>, (Gleis<T>, Rectangle<Vektor>)>;
+
+/// Aktualisiere die Richtungs-Kopien aller Weichen mit dem angegebenen Namen.
+fn aktualisiere_weichen_status<T, Richtung, Anschlüsse, F>(
+    gleise: &mut GleisMap<T>,
+    name: &WeicheName,
+    mut aktualisieren: F,
+) where
+    T: MitSteuerung<Steuerung = Option<WeicheSerialisiert<Richtung, Anschlüsse>>>,
+    F: FnMut(&mut Richtung),
+{
+    for (gleis, _rectangle) in gleise.values_mut() {
+        if let Some(kopie) = gleis.steuerung.as_mut()
+            && kopie.name.0.as_str() == name.0.as_str()
+        {
+            aktualisieren(&mut kopie.richtung);
+        }
+    }
+}
+
+/// Aktualisiere den Pegel aller Kontaktkopien mit dem angegebenen Namen.
+fn aktualisiere_kontakt_status<T>(gleise: &mut GleisMap<T>, name: &str, level: Level)
+where
+    T: MitSteuerung<Steuerung = Option<KontaktAnzeige>>,
+{
+    for (gleis, _rectangle) in gleise.values_mut() {
+        if let Some(kontakt) = gleis.steuerung.as_mut()
+            && let Some(serialisiert) = kontakt.kontakt.as_mut()
+            && serialisiert.name.0.as_str() == name
+        {
+            kontakt.level = Some(level);
+        }
+    }
+}
 
 /// Ein Element im [`RStern`].
 type RSternEintrag = GeomWithData<Rectangle<Vektor>, (AnyGleisDefinitionId, Position)>;
@@ -494,6 +641,54 @@ pub(crate) struct GleiseDaten {
 }
 
 impl GleiseDaten {
+    /// Serialisiere alle Gleissteuerungen unter ihren Laufzeit-Ids.
+    fn steuerungen_serialisiert(&self) -> Vec<AnyIdSteuerungSerialisiert> {
+        let mut steuerungen = Vec::new();
+        steuerungen.extend(self.geraden.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::Gerade(
+                id.clone(),
+                Gerade::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.kurven.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::Kurve(
+                id.clone(),
+                Kurve::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.weichen.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::Weiche(
+                id.clone(),
+                Weiche::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.dreiwege_weichen.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::DreiwegeWeiche(
+                id.clone(),
+                DreiwegeWeiche::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.kurven_weichen.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::KurvenWeiche(
+                id.clone(),
+                KurvenWeiche::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.s_kurven_weichen.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::SKurvenWeiche(
+                id.clone(),
+                SKurvenWeiche::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen.extend(self.kreuzungen.iter().map(|(id, (gleis, _))| {
+            AnyIdSteuerungSerialisiert::Kreuzung(
+                id.clone(),
+                Kreuzung::serialisiere_kopie(&gleis.steuerung),
+            )
+        }));
+        steuerungen
+    }
+
     /// Erstelle eine leere [`GleiseDaten`]-Struktur.
     pub(crate) fn neu() -> Self {
         GleiseDaten {
@@ -919,100 +1114,49 @@ impl GleiseDaten {
     }
 }
 
-/// Fehler beim aktualisieren der Steuerung eines Gleises.
-#[derive(Debug)]
-pub enum SteuerungAktualisierenFehler {
-    /// Das Gleis wurde nicht gefunden.
-    GleisNichtGefunden(AnyId),
-    /// Ein Fehler beim [Reservieren](crate::anschluss::Reserviere::reserviere) der
-    /// [`Anschlüsse`](anschluss::Anschluss).
-    Reservieren {
-        /// Der Fehler beim reservieren der neuen Anschlüsse.
-        fehler: NonEmpty<Fehler>,
-        /// Ein Fehler beim Wiederherstellen der ursprünglichen Anschlüsse,
-        /// sowie eine Repräsentation der ursprünglichen Anschlüsse.
-        wiederherstellen_fehler: Option<(NonEmpty<Fehler>, String)>,
-    },
-    /// Warnungen beim [Reservieren](crate::anschluss::Reserviere::reserviere) der
-    /// [`Anschlüsse`](anschluss::Anschluss).
-    ReservierenWarnung(NonEmpty<Fehler>),
-}
-
 /// Das Gleis wurde nicht gefunden.
 #[derive(Debug, Clone, Error)]
 #[error("Gleis {0:?} nicht gefunden!")]
 pub struct GleisNichtGefunden(AnyId);
 
 impl GleiseDaten {
-    /// Aktualisiere die Steuerung für ein [`Gleis`].
+    /// Aktualisiere die serielle GUI-Kopie der Steuerung eines Gleises.
     fn steuerung_aktualisieren(
         &mut self,
-        lager: &mut Lager,
         gleis_steuerung: AnyIdSteuerungSerialisiert,
-        sender: SomeAktualisierenSender,
-    ) -> Result<(), Box<SteuerungAktualisierenFehler>> {
-        /// Hilfs-Makro für [`mit_any_id`].
-        macro_rules! steuerung_aktualisieren_aux {
-            ($gleise: expr, $gleis_id: expr, $anschlüsse_serialisiert: expr) => {{
-                let (Gleis { steuerung, definition: _, position: _, streckenabschnitt: _ }, _rectangle) =
-                    $gleise.get_mut(&$gleis_id).ok_or(
-                        SteuerungAktualisierenFehler::GleisNichtGefunden(AnyId::from($gleis_id)),
-                    )?;
-
-                let Some(anschlüsse_serialisiert) = $anschlüsse_serialisiert else {
-                    let _ = steuerung.take();
-                    return Ok(());
+    ) -> Result<(), GleisNichtGefunden> {
+        macro_rules! aktualisiere {
+            ($gleise:expr, $id:expr, $serialisiert:expr, $typ:ty) => {{
+                let Some((gleis, _rectangle)) = $gleise.get_mut(&$id) else {
+                    return Err(GleisNichtGefunden(AnyId::from($id)));
                 };
-                let (steuerung_serialisiert, anschlüsse) = if let Some(steuerung) = steuerung.take() {
-                    (Some(steuerung.serialisiere()), steuerung.anschlüsse())
-                } else {
-                    (None, Anschlüsse::default())
-                };
-                let (fehler, anschlüsse) =
-                    match anschlüsse_serialisiert.reserviere(
-                        lager,
-                        anschlüsse,
-                        sender.clone(),
-                        &(),
-                        &mut ()
-                    ) {
-                        Ergebnis::Wert { anschluss, anschlüsse: _ } => {
-                            let _ = steuerung.insert(anschluss);
-                            return Ok(());
-                        },
-                        Ergebnis::WertMitWarnungen { anschluss, fehler, anschlüsse: _ } => {
-                            let _ = steuerung.insert(anschluss);
-                            return Err(Box::new(SteuerungAktualisierenFehler::ReservierenWarnung(fehler)));
-                        },
-                        Ergebnis::Fehler { fehler, anschlüsse } => (fehler, anschlüsse),
-                    };
-                let mut wiederherstellen_fehler = None;
-                if let Some(steuerung_serialisiert) = steuerung_serialisiert {
-                    let serialisiert_string = format!("{steuerung_serialisiert:?}");
-                    match steuerung_serialisiert.reserviere(lager, anschlüsse, sender, &(), &mut ()) {
-                        Ergebnis::Wert { anschluss, anschlüsse: _ } => {
-                            let _ = steuerung.insert(anschluss);
-                        },
-                        Ergebnis::WertMitWarnungen { anschluss, fehler, anschlüsse: _ } => {
-                            let _ = steuerung.insert(anschluss);
-                            wiederherstellen_fehler = Some((fehler, serialisiert_string));
-                        },
-                        Ergebnis::Fehler { fehler, anschlüsse: _ } => {
-                            wiederherstellen_fehler = Some((fehler, serialisiert_string))
-                        },
-                    }
-                }
-                Err(Box::new(SteuerungAktualisierenFehler::Reservieren {
-                    fehler,
-                    wiederherstellen_fehler,
-                }))
+                gleis.steuerung = <$typ>::kopie_von_serialisiert(&$serialisiert);
+                Ok(())
             }};
         }
-        mit_any_id!(
-            {mut self},
-            [AnyIdSteuerungSerialisiert => gleis_id, steuerung_serialisiert] gleis_steuerung
-            => steuerung_aktualisieren_aux!()
-        )
+        match gleis_steuerung {
+            AnyIdSteuerungSerialisiert::Gerade(id, steuerung) => {
+                aktualisiere!(self.geraden, id, steuerung, Gerade)
+            },
+            AnyIdSteuerungSerialisiert::Kurve(id, steuerung) => {
+                aktualisiere!(self.kurven, id, steuerung, Kurve)
+            },
+            AnyIdSteuerungSerialisiert::Weiche(id, steuerung) => {
+                aktualisiere!(self.weichen, id, steuerung, Weiche)
+            },
+            AnyIdSteuerungSerialisiert::DreiwegeWeiche(id, steuerung) => {
+                aktualisiere!(self.dreiwege_weichen, id, steuerung, DreiwegeWeiche)
+            },
+            AnyIdSteuerungSerialisiert::KurvenWeiche(id, steuerung) => {
+                aktualisiere!(self.kurven_weichen, id, steuerung, KurvenWeiche)
+            },
+            AnyIdSteuerungSerialisiert::SKurvenWeiche(id, steuerung) => {
+                aktualisiere!(self.s_kurven_weichen, id, steuerung, SKurvenWeiche)
+            },
+            AnyIdSteuerungSerialisiert::Kreuzung(id, steuerung) => {
+                aktualisiere!(self.kreuzungen, id, steuerung, Kreuzung)
+            },
+        }
     }
 
     /// Sind für ein Gleis Anschlüsse definiert?
@@ -1306,9 +1450,7 @@ impl GleiseDaten {
                     .streckenabschnitt
                     .as_ref()
                     .and_then(|name| streckenabschnitte.get(name))
-                    .map(|(streckenabschnitt, _geschwindigkeit)| {
-                        (streckenabschnitt.farbe(), streckenabschnitt.fließend())
-                    });
+                    .map(|(status, _)| (status.serialisiert.farbe(), status.fließend));
                 frame.with_save(|frame| {
                     bewege_an_position(frame, $position);
                     // Färbe Hintergrund.

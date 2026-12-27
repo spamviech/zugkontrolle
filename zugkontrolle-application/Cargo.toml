@@ -19,6 +19,7 @@ zugkontrolle-anschluss.workspace = true
 zugkontrolle-argumente.workspace = true
 zugkontrolle-gleis.workspace = true
 zugkontrolle-gleise.workspace = true
+zugkontrolle-modell.workspace = true
 zugkontrolle-id.workspace = true
 zugkontrolle-macros.workspace = true
 zugkontrolle-typen.workspace = true
@@ -36,6 +37,7 @@ log.workspace = true
 nonempty.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
+smol.workspace = true
 take_mut.workspace = true
 
 [build-dependencies]

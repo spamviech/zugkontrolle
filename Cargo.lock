@@ -4362,6 +4362,7 @@ dependencies = [
  "nonempty",
  "parking_lot 0.13.0",
  "serde",
+ "smol",
  "take_mut",
  "zugkontrolle-anschluss",
  "zugkontrolle-argumente",
@@ -4369,6 +4370,7 @@ dependencies = [
  "zugkontrolle-gleise",
  "zugkontrolle-id",
  "zugkontrolle-macros",
+ "zugkontrolle-modell",
  "zugkontrolle-typen",
  "zugkontrolle-widget",
 ]
@@ -4385,13 +4387,16 @@ dependencies = [
 name = "zugkontrolle-gleis"
 version = "3.0.0"
 dependencies = [
+ "bincode-next",
  "dyn-clonable",
  "either",
  "log",
  "nonempty",
  "parking_lot 0.13.0",
  "serde",
+ "smol",
  "zugkontrolle-anschluss",
+ "zugkontrolle-argumente",
  "zugkontrolle-id",
  "zugkontrolle-macros",
  "zugkontrolle-typen",
@@ -4412,12 +4417,14 @@ dependencies = [
  "nonempty",
  "rstar",
  "serde",
+ "smol",
  "thiserror 2.0.21",
  "zugkontrolle-anschluss",
  "zugkontrolle-argumente",
  "zugkontrolle-gleis",
  "zugkontrolle-id",
  "zugkontrolle-macros",
+ "zugkontrolle-modell",
  "zugkontrolle-typen",
  "zugkontrolle-util",
 ]
@@ -4435,7 +4442,7 @@ dependencies = [
 
 [[package]]
 name = "zugkontrolle-lizenzen"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "cargo_metadata",
  "zugkontrolle-lizenzen-macros",
@@ -4444,11 +4451,12 @@ dependencies = [
 
 [[package]]
 name = "zugkontrolle-lizenzen-macros"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "cargo_metadata",
  "proc-macro2",
  "quote",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -4460,6 +4468,23 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "zugkontrolle-modell"
+version = "1.0.0"
+dependencies = [
+ "either",
+ "log",
+ "nonempty",
+ "parking_lot 0.13.0",
+ "smol",
+ "zugkontrolle-anschluss",
+ "zugkontrolle-argumente",
+ "zugkontrolle-gleis",
+ "zugkontrolle-id",
+ "zugkontrolle-typen",
+ "zugkontrolle-util",
 ]
 
 [[package]]

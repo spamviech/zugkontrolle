@@ -1,13 +1,9 @@
 //! Methoden zum hinzufügen, verschieben und entfernen von Gleisen.
 
 use log::{debug, error};
-use zugkontrolle_anschluss::Lager;
 use zugkontrolle_gleis::{
     id::{AnyDefinitionIdSteuerung, AnyId, AnyIdSteuerung, AnyIdSteuerungSerialisiert},
-    steuerung::{
-        aktualisieren::{Aktualisieren, SomeAktualisierenSender},
-        streckenabschnitt,
-    },
+    steuerung::{aktualisieren::Aktualisieren, streckenabschnitt},
 };
 use zugkontrolle_typen::{canvas::Position, klick_quelle::KlickQuelle, vektor::Vektor};
 
@@ -15,7 +11,7 @@ use crate::{
     Gehalten, Gleise, ModusDaten,
     daten::{
         AnyGleis, BewegenFehler, EntfernenFehler, GleisNichtGefunden, HinzufügenFehler,
-        SetzteStreckenabschnittFehler, SteuerungAktualisierenFehler,
+        SetzteStreckenabschnittFehler,
     },
 };
 
@@ -178,19 +174,11 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     /// ## Errors
     ///
     /// Es wurde kein zur [`GleisId`](crate::gleise::id::GleisId) gehörendes Gleis gefunden.
-    pub fn anschlüsse_anpassen(
+    pub fn steuerung_kopie_aktualisieren(
         &mut self,
-        lager: &mut Lager,
         gleis_steuerung: AnyIdSteuerungSerialisiert,
-    ) -> Result<(), Box<SteuerungAktualisierenFehler>>
-    where
-        AktualisierenNachricht: 'static + From<Aktualisieren> + Send,
-    {
-        self.zustand.steuerung_aktualisieren(
-            lager,
-            gleis_steuerung,
-            SomeAktualisierenSender::from((self.sender.clone(), AktualisierenNachricht::from)),
-        )
+    ) -> Result<(), GleisNichtGefunden> {
+        self.zustand.steuerung_aktualisieren(gleis_steuerung)
     }
 
     /// Sind für ein Gleis Anschlüsse definiert?

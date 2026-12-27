@@ -4,15 +4,10 @@ use std::{
     fmt::{self, Debug, Display, Formatter},
     hash::Hash,
     marker::PhantomData,
-    ops::DerefMut as _,
-    sync::{Arc, mpsc::Sender},
-    thread::{JoinHandle, sleep},
-    time::Duration,
 };
 
-use log::{debug, error};
+use log::error;
 use nonempty::NonEmpty;
-use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 use zugkontrolle_anschluss::{
     Lager, OutputAnschluss, OutputSerialisiert,
@@ -21,8 +16,6 @@ use zugkontrolle_anschluss::{
     polarität::{Fließend, Polarität},
 };
 use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
-
-use crate::steuerung::plan::async_ausführen;
 
 /// Name einer [`Geschwindigkeit`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -175,66 +168,6 @@ impl Reserviere<Leiter> for LeiterSerialisiert {
     }
 }
 
-/// Drehe alle Züge auf einem aktiven [`Mittelleiter`]-Gleis um.
-macro_rules! umdrehen_mittelleiter {
-    (
-        $self: ident $(=> $method: ident)*,
-        $pwm_frequenz: expr,
-        $verhältnis_fahrspannung_überspannung: expr,
-        $stopp_zeit: expr,
-        $umdrehen_zeit: expr
-        $(, $aktualisieren: expr)?
-    ) => {{
-        $self $(.$method())* .geschwindigkeit(0, $pwm_frequenz, $verhältnis_fahrspannung_überspannung)?;
-        $(
-            if let Some(aktualisieren) = $aktualisieren {
-                aktualisieren()
-            }
-        )?
-        sleep($stopp_zeit);
-        match $self $(.$method())* {
-            Mittelleiter::Pwm { pin, letzter_wert: _, polarität } => {
-                pin.aktiviere_mit_konfiguration(pwm::Konfiguration {
-                    polarität: *polarität,
-                    zeit: pwm::Zeit { frequenz: $pwm_frequenz, betriebszyklus: NullBisEins::MAX },
-                })?;
-                sleep($umdrehen_zeit);
-                pin.deaktiviere()?
-            },
-            Mittelleiter::KonstanteSpannung { umdrehen, geschwindigkeit: _, letzter_wert: _ } => {
-                umdrehen.einstellen(Fließend::Fließend)?;
-                sleep($umdrehen_zeit);
-                umdrehen.einstellen(Fließend::Gesperrt)?
-            },
-        }
-        Ok(())
-    }};
-}
-
-/// Ändere die Fahrtrichtung auf einem [`Zweileiter`]-Gleis.
-macro_rules! fahrtrichtung_zweileiter {
-    (
-        $self: ident $(=> $method: ident)*,
-        $pwm_frequenz: expr,
-        $stopp_zeit: expr,
-        $methode: ident ( $($args: expr),* )
-        $(, $aktualisieren: expr)?
-    ) => {{
-        $self $(.$method())* .geschwindigkeit(0, $pwm_frequenz, PhantomData)?;
-        $(
-            if let Some(aktualisieren) = $aktualisieren {
-                aktualisieren()
-            }
-        )?
-        sleep($stopp_zeit);
-        match $self $(.$method())* {
-            Zweileiter::Pwm { fahrtrichtung, geschwindigkeit: _, letzter_wert: _, polarität: _ } => fahrtrichtung,
-            Zweileiter::KonstanteSpannung { fahrtrichtung, geschwindigkeit: _, letzter_wert: _ } => fahrtrichtung,
-        }.$methode( $($args),* )?;
-        Ok(())
-    }};
-}
-
 /// Ein [`Leiter`] ermöglicht ein Einstellen der Geschwindigkeit und Umdrehen der Fahrtrichtung.
 impl Leiter {
     /// Der Name des Leiters.
@@ -291,163 +224,6 @@ impl Leiter {
         }
     }
 
-    /// Umdrehen der aktuellen Fahrtrichtung.
-    ///
-    /// ## Errors
-    ///
-    /// Fehler beim umdrehen der Fahrtrichtung.
-    fn umdrehen(
-        &mut self,
-        pwm_frequenz: NichtNegativ,
-        verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
-    ) -> Result<(), Fehler> {
-        match self {
-            Leiter::Mittelleiter(mittelleiter) => mittelleiter.umdrehen(
-                pwm_frequenz,
-                verhältnis_fahrspannung_überspannung,
-                stopp_zeit,
-                umdrehen_zeit,
-            ),
-            Leiter::Zweileiter(zweileiter) => {
-                zweileiter.umdrehen(pwm_frequenz, PhantomData, stopp_zeit, PhantomData)
-            },
-        }
-    }
-
-    /// Zugriff auf den [`Mittelleiter`]. Panic, falls es sich um einen [`Zweileiter`] handelt.
-    #[expect(clippy::panic, reason = "Variante wurde zuvor geprüft.")]
-    fn mittelleiter(&mut self) -> &mut Mittelleiter {
-        match self {
-            Leiter::Mittelleiter(mittelleiter) => mittelleiter,
-            Leiter::Zweileiter(_zweileiter) => panic!(),
-        }
-    }
-
-    /// Zugriff auf den [`Zweileiter`]. Panic, falls es sich um einen [`Mittelleiter`] handelt.
-    #[expect(clippy::panic, reason = "Variante wurde zuvor geprüft.")]
-    fn zweileiter(&mut self) -> &mut Zweileiter {
-        match self {
-            Leiter::Mittelleiter(_mittelleiter) => panic!(),
-            Leiter::Zweileiter(zweileiter) => zweileiter,
-        }
-    }
-
-    /// Umdrehen der aktuellen Fahrtrichtung in einem anderen Thread.
-    ///
-    /// Der Mutex sollte immer nur so schnell wie möglich wieder freigegeben werden.
-    ///
-    /// ## Errors
-    ///
-    /// Fehler beim umdrehen der Fahrtrichtung.
-    fn async_umdrehen_allgemein_aux(
-        mutex: &Arc<Mutex<Self>>,
-        pwm_frequenz: NichtNegativ,
-        verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
-        aktualisieren: Option<impl FnOnce()>,
-    ) -> Result<(), Fehler> {
-        let guard = mutex.lock();
-        match &*guard {
-            Leiter::Mittelleiter(_mittelleiter) => {
-                drop(guard);
-                umdrehen_mittelleiter!(
-                    mutex=>lock=>deref_mut=>mittelleiter,
-                    pwm_frequenz,
-                    verhältnis_fahrspannung_überspannung,
-                    stopp_zeit,
-                    umdrehen_zeit,
-                    aktualisieren
-                )
-            },
-            Leiter::Zweileiter(_zweileiter) => {
-                drop(guard);
-                fahrtrichtung_zweileiter!(
-                    mutex=>lock=>deref_mut=>zweileiter,
-                    pwm_frequenz,
-                    stopp_zeit,
-                    umschalten(),
-                    aktualisieren
-                )
-            },
-        }
-    }
-
-    /// Einstellen der aktuellen Fahrtrichtung.
-    ///
-    /// ## Errors
-    ///
-    /// Fehler beim einstellen der Fahrtrichtung.
-    fn fahrtrichtung(
-        &mut self,
-        neue_fahrtrichtung: Fahrtrichtung,
-        pwm_frequenz: NichtNegativ,
-        verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
-    ) -> Result<(), Fehler> {
-        match self {
-            Leiter::Mittelleiter(mittelleiter) => mittelleiter.fahrtrichtung(
-                neue_fahrtrichtung,
-                pwm_frequenz,
-                verhältnis_fahrspannung_überspannung,
-                stopp_zeit,
-                umdrehen_zeit,
-            ),
-            Leiter::Zweileiter(zweileiter) => zweileiter.fahrtrichtung(
-                neue_fahrtrichtung,
-                pwm_frequenz,
-                PhantomData,
-                stopp_zeit,
-                PhantomData,
-            ),
-        }
-    }
-
-    /// Einstellen der aktuellen Fahrtrichtung in einem anderen Thread.
-    ///
-    /// Der Mutex sollte immer nur so schnell wie möglich wieder freigegeben werden.
-    ///
-    /// ## Errors
-    ///
-    /// Fehler beim einstellen der Fahrtrichtung.
-    fn async_fahrtrichtung_allgemein_aux(
-        mutex: &Arc<Mutex<Self>>,
-        neue_fahrtrichtung: Fahrtrichtung,
-        pwm_frequenz: NichtNegativ,
-        verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
-        aktualisieren: Option<impl FnOnce()>,
-    ) -> Result<(), Fehler> {
-        let guard = mutex.lock();
-        match &*guard {
-            Leiter::Mittelleiter(_mittelleiter) => {
-                drop(guard);
-                umdrehen_mittelleiter!(
-                    mutex=>lock=>deref_mut=>mittelleiter,
-                    pwm_frequenz,
-                    verhältnis_fahrspannung_überspannung,
-                    stopp_zeit,
-                    umdrehen_zeit,
-                    aktualisieren
-                )
-            },
-            Leiter::Zweileiter(_zweileiter) => {
-                drop(guard);
-                fahrtrichtung_zweileiter!(
-                    mutex=>lock=>deref_mut=>zweileiter,
-                    pwm_frequenz,
-                    stopp_zeit,
-                    einstellen(neue_fahrtrichtung.into()),
-                    aktualisieren
-                )
-            },
-        }
-    }
-
     /// Die aktuell eingestellte Fahrtrichtung, falls bekannt.
     fn aktuelle_fahrtrichtung(&self) -> Option<Fahrtrichtung> {
         match self {
@@ -458,15 +234,15 @@ impl Leiter {
 }
 
 /// Einstellen der Fahrgeschwindigkeit und Fahrtrichtung.
-#[derive(Debug, zugkontrolle_macros::Clone)]
+#[derive(Debug)]
 pub struct Geschwindigkeit {
     /// Die Anschlüsse zur Steuerung abhängig von der Leiter-Art.
-    leiter: Arc<Mutex<Leiter>>,
+    pub leiter: Leiter,
 }
 
 impl Display for Geschwindigkeit {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        Display::fmt(&*self.lock_leiter(), formatter)
+        Display::fmt(&self.leiter, formatter)
     }
 }
 
@@ -474,62 +250,23 @@ impl Geschwindigkeit {
     /// Erstelle eine neue [`Geschwindigkeit`].
     #[must_use]
     pub fn neu(leiter: Leiter) -> Self {
-        Geschwindigkeit { leiter: Arc::new(Mutex::new(leiter)) }
+        Geschwindigkeit { leiter }
     }
 
     /// Die [`LeiterVariante`] der Geschwindigkeit.
     #[must_use]
     pub fn leiter_variante(&self) -> LeiterVariante {
-        match &*self.lock_leiter() {
+        match &self.leiter {
             Leiter::Mittelleiter(_mittelleiter) => LeiterVariante::Mittelleiter,
             Leiter::Zweileiter(_zweileiter) => LeiterVariante::Zweileiter,
         }
     }
 
-    /// Helper-Methode um Zugriff auf die Anschlüsse zu bekommen.
-    ///
-    /// Blockiert solange, bis der Zugriff erhalten wurde.
-    pub(crate) fn lock_leiter(&self) -> MutexGuard<'_, Leiter> {
-        self.leiter.lock()
-    }
-
     /// Wie viele Anschlüsse zum einstellen der Geschwindigkeit wurden konfiguriert?
     #[must_use]
     pub fn ks_länge(&self) -> Option<usize> {
-        self.lock_leiter().ks_länge()
+        self.leiter.ks_länge()
     }
-}
-
-/// Verwende die `erzeuge_aktualisieren_nachricht`-closure und erzeuge eine neue closure,
-/// bei der das Ergebnis über den `sender`geschickt wird.
-macro_rules! sende_aktualisieren_nachricht {
-    ($sender:expr, $erzeuge_aktualisieren_nachricht:expr) => {{
-        let sender_clone = $sender.clone();
-        let erzeuge_aktualisieren_nachricht_clone = $erzeuge_aktualisieren_nachricht.clone();
-        erzeuge_aktualisieren_nachricht_clone.map(|erzeuge_nachricht| {
-            move || {
-                if let Err(fehler) = sender_clone.send(erzeuge_nachricht()) {
-                    debug!(
-                        "Kein Empfänger für Aktualisieren-Nachricht bei Umdrehen einer \
-                         Geschwindigkeit: {fehler:?}"
-                    );
-                }
-            }
-        })
-    }};
-}
-
-/// Notwendige Informationen zum asynchronen Ausführen einer Aktion.
-#[derive(Debug, Clone)]
-pub struct AsyncAktion<Nachricht, AktualisierenFn, FehlerFn> {
-    /// Sender zum schicken der Nachricht.
-    pub sender: Sender<Nachricht>,
-    /// Erzeuge eine Nachricht, um auf eine Änderung zu reagieren.
-    ///
-    /// Bei [`None`] wird keine Nachricht erzeugt.
-    pub erzeuge_aktualisieren_nachricht: Option<AktualisierenFn>,
-    /// Erzeuge eine Nachricht, um auf einen Fehler zu reagieren.
-    pub erzeuge_fehler_nachricht: FehlerFn,
 }
 
 impl Geschwindigkeit {
@@ -549,131 +286,19 @@ impl Geschwindigkeit {
         pwm_frequenz: NichtNegativ,
         verhältnis_fahrspannung_überspannung: NullBisEins,
     ) -> Result<(), Fehler> {
-        self.lock_leiter().geschwindigkeit(wert, pwm_frequenz, verhältnis_fahrspannung_überspannung)
+        self.leiter.geschwindigkeit(wert, pwm_frequenz, verhältnis_fahrspannung_überspannung)
     }
 
     /// Die aktuell eingestellte Fahrgeschwindigkeit.
     #[must_use]
     pub fn aktuelle_geschwindigkeit(&self) -> u8 {
-        self.lock_leiter().aktuelle_geschwindigkeit()
-    }
-
-    /// Umdrehen der aktuellen Fahrtrichtung.
-    ///
-    /// ## Errors
-    ///
-    /// [`Leiter::umdrehen`].
-    pub fn umdrehen_allgemein(
-        &mut self,
-        pwm_frequenz: NichtNegativ,
-        verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
-    ) -> Result<(), Fehler> {
-        self.lock_leiter().umdrehen(
-            pwm_frequenz,
-            verhältnis_fahrspannung_überspannung,
-            stopp_zeit,
-            umdrehen_zeit,
-        )
-    }
-
-    /// Erstelle einen neuen Thread zum Umdrehen der aktuellen Fahrtrichtung.
-    pub fn async_umdrehen_allgemein<Nachricht: Send + 'static>(
-        &mut self,
-        pwm_frequenz: NichtNegativ,
-        verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
-        async_aktion: AsyncAktion<
-            Nachricht,
-            impl 'static + FnOnce() -> Nachricht + Clone + Send,
-            impl 'static + FnOnce(Self, Fehler) -> Nachricht + Send,
-        >,
-    ) -> JoinHandle<()> {
-        let AsyncAktion { sender, erzeuge_aktualisieren_nachricht, erzeuge_fehler_nachricht } =
-            async_aktion;
-        let sende_aktualisieren_nachricht =
-            sende_aktualisieren_nachricht!(sender, erzeuge_aktualisieren_nachricht);
-        let async_umdrehen_allgemein_aux = Leiter::async_umdrehen_allgemein_aux;
-        async_ausführen!(
-            sender,
-            erzeuge_aktualisieren_nachricht,
-            |leiter, fehler| erzeuge_fehler_nachricht(Geschwindigkeit { leiter }, fehler),
-            "einer Geschwindigkeit",
-            async_umdrehen_allgemein_aux(
-                self.leiter,
-                pwm_frequenz,
-                verhältnis_fahrspannung_überspannung,
-                stopp_zeit,
-                umdrehen_zeit,
-                sende_aktualisieren_nachricht,
-            )
-        )
-    }
-
-    /// Einstellen der aktuellen Fahrtrichtung.
-    ///
-    /// ## Errors
-    ///
-    /// [`Leiter::fahrtrichtung`].
-    pub fn fahrtrichtung_allgemein(
-        &mut self,
-        neue_fahrtrichtung: Fahrtrichtung,
-        pwm_frequenz: NichtNegativ,
-        verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
-    ) -> Result<(), Fehler> {
-        self.lock_leiter().fahrtrichtung(
-            neue_fahrtrichtung,
-            pwm_frequenz,
-            verhältnis_fahrspannung_überspannung,
-            stopp_zeit,
-            umdrehen_zeit,
-        )
-    }
-
-    /// Erstelle einen neuen Thread zum einstellen der aktuellen Fahrtrichtung.
-    pub fn async_fahrtrichtung_allgemein<Nachricht: Send + 'static>(
-        &mut self,
-        neue_fahrtrichtung: Fahrtrichtung,
-        pwm_frequenz: NichtNegativ,
-        verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
-        async_aktion: AsyncAktion<
-            Nachricht,
-            impl 'static + FnOnce() -> Nachricht + Clone + Send,
-            impl 'static + FnOnce(Self, Fehler) -> Nachricht + Send,
-        >,
-    ) -> JoinHandle<()> {
-        let AsyncAktion { sender, erzeuge_aktualisieren_nachricht, erzeuge_fehler_nachricht } =
-            async_aktion;
-        let sende_aktualisieren_nachricht =
-            sende_aktualisieren_nachricht!(sender, erzeuge_aktualisieren_nachricht);
-        let async_fahrtrichtung_allgemein_aux = Leiter::async_fahrtrichtung_allgemein_aux;
-        async_ausführen!(
-            sender,
-            erzeuge_aktualisieren_nachricht,
-            |leiter, fehler| erzeuge_fehler_nachricht(Geschwindigkeit { leiter }, fehler),
-            "einer Geschwindigkeit",
-            async_fahrtrichtung_allgemein_aux(
-                self.leiter,
-                neue_fahrtrichtung,
-                pwm_frequenz,
-                verhältnis_fahrspannung_überspannung,
-                stopp_zeit,
-                umdrehen_zeit,
-                sende_aktualisieren_nachricht,
-            )
-        )
+        self.leiter.aktuelle_geschwindigkeit()
     }
 
     /// Die aktuell eingestellte Fahrtrichtung, falls bekannt.
     #[must_use]
     pub fn aktuelle_fahrtrichtung(&self) -> Option<Fahrtrichtung> {
-        self.lock_leiter().aktuelle_fahrtrichtung()
+        self.leiter.aktuelle_fahrtrichtung()
     }
 }
 
@@ -696,19 +321,11 @@ impl Display for GeschwindigkeitSerialisiert {
 
 impl Serialisiere<GeschwindigkeitSerialisiert> for Geschwindigkeit {
     fn serialisiere(&self) -> GeschwindigkeitSerialisiert {
-        GeschwindigkeitSerialisiert { leiter: self.lock_leiter().serialisiere() }
+        GeschwindigkeitSerialisiert { leiter: self.leiter.serialisiere() }
     }
 
     fn anschlüsse(self) -> Anschlüsse {
-        match Arc::try_unwrap(self.leiter) {
-            Ok(mutex) => mutex.into_inner().anschlüsse(),
-            Err(_arc) => {
-                // while-Schleife (mit thread::yield bei Err) bis nur noch eine Arc-Referenz besteht
-                // (Ok wird zurückgegeben) wäre möglich, kann aber zur nicht-Terminierung führen
-                // Gebe stattdessen keine Anschlüsse zurück
-                Anschlüsse::default()
-            },
-        }
+        self.leiter.anschlüsse()
     }
 }
 
@@ -992,34 +609,42 @@ impl Mittelleiter {
         }
     }
 
-    /// Umdrehen der aktuellen Fahrtrichtung.
-    fn umdrehen(
+    /// Lege die Umdreh-Spannung an. Die Wartezeit übernimmt der Geräte-Task.
+    ///
+    /// # Errors
+    /// Gibt einen Fehler zurück, wenn der Ausgang nicht aktiviert werden kann.
+    pub fn umdrehen_aktivieren(
         &mut self,
         pwm_frequenz: NichtNegativ,
         verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
     ) -> Result<(), Fehler> {
-        umdrehen_mittelleiter!(
-            self,
-            pwm_frequenz,
-            verhältnis_fahrspannung_überspannung,
-            stopp_zeit,
-            umdrehen_zeit
-        )
+        match self {
+            Mittelleiter::Pwm { pin, letzter_wert: _, polarität } => pin
+                .aktiviere_mit_konfiguration(pwm::Konfiguration {
+                    polarität: *polarität,
+                    zeit: pwm::Zeit { frequenz: pwm_frequenz, betriebszyklus: NullBisEins::MAX },
+                })
+                .map_err(Fehler::from),
+            Mittelleiter::KonstanteSpannung { umdrehen, geschwindigkeit: _, letzter_wert: _ } => {
+                let _ = verhältnis_fahrspannung_überspannung;
+                umdrehen.einstellen(Fließend::Fließend).map_err(Fehler::from)
+            },
+        }
     }
 
-    /// Einstellen der aktuellen Fahrtrichtung.
-    fn fahrtrichtung(
-        &mut self,
-        neue_fahrtrichtung: Fahrtrichtung,
-        pwm_frequenz: NichtNegativ,
-        verhältnis_fahrspannung_überspannung: NullBisEins,
-        stopp_zeit: Duration,
-        umdrehen_zeit: Duration,
-    ) -> Result<(), Fehler> {
-        log::warn!("Mittelleiter::fahrtrichtung({neue_fahrtrichtung})");
-        self.umdrehen(pwm_frequenz, verhältnis_fahrspannung_überspannung, stopp_zeit, umdrehen_zeit)
+    /// Schalte die Umdreh-Spannung ab.
+    ///
+    /// # Errors
+    /// Gibt einen Fehler zurück, wenn der Ausgang nicht deaktiviert werden kann.
+    pub fn umdrehen_deaktivieren(&mut self) -> Result<(), Fehler> {
+        match self {
+            Mittelleiter::Pwm { pin, letzter_wert: _, polarität: _ } => {
+                pin.deaktiviere().map_err(Fehler::from)
+            },
+            Mittelleiter::KonstanteSpannung { umdrehen, geschwindigkeit: _, letzter_wert: _ } => {
+                umdrehen.einstellen(Fließend::Gesperrt).map_err(Fehler::from)
+            },
+        }
     }
 
     /// Die aktuell eingestellte Fahrtrichtung, falls bekannt.
@@ -1130,27 +755,42 @@ impl Zweileiter {
         }
     }
 
-    /// Umdrehen der aktuellen Fahrtrichtung.
-    fn umdrehen(
-        &mut self,
-        pwm_frequenz: NichtNegativ,
-        PhantomData: PhantomData<NullBisEins>,
-        stopp_zeit: Duration,
-        PhantomData: PhantomData<Duration>,
-    ) -> Result<(), Fehler> {
-        self.umdrehen_impl(pwm_frequenz, stopp_zeit)
+    /// Schalte die Fahrtrichtung um. Die Anhaltezeit übernimmt der Geräte-Task.
+    ///
+    /// # Errors
+    /// Gibt einen Fehler zurück, wenn der Richtungsanschluss nicht geschaltet werden kann.
+    pub fn fahrtrichtung_umschalten(&mut self) -> Result<(), Fehler> {
+        self.fahrtrichtung_anschluss_mut().umschalten().map_err(Fehler::from)
     }
 
-    /// Einstellen der aktuellen Fahrtrichtung.
-    fn fahrtrichtung(
+    /// Stelle die angegebene Fahrtrichtung ein.
+    ///
+    /// # Errors
+    /// Gibt einen Fehler zurück, wenn der Richtungsanschluss nicht geschaltet werden kann.
+    pub fn fahrtrichtung_einstellen(
         &mut self,
         neue_fahrtrichtung: Fahrtrichtung,
-        pwm_frequenz: NichtNegativ,
-        PhantomData: PhantomData<NullBisEins>,
-        stopp_zeit: Duration,
-        PhantomData: PhantomData<Duration>,
     ) -> Result<(), Fehler> {
-        self.fahrtrichtung_impl(neue_fahrtrichtung, pwm_frequenz, stopp_zeit)
+        self.fahrtrichtung_anschluss_mut()
+            .einstellen(neue_fahrtrichtung.into())
+            .map_err(Fehler::from)
+    }
+
+    /// Gib den Anschluss zur Steuerung der Fahrtrichtung zurück.
+    fn fahrtrichtung_anschluss_mut(&mut self) -> &mut OutputAnschluss {
+        match self {
+            Zweileiter::Pwm {
+                fahrtrichtung,
+                geschwindigkeit: _,
+                letzter_wert: _,
+                polarität: _,
+            }
+            | Zweileiter::KonstanteSpannung {
+                fahrtrichtung,
+                geschwindigkeit: _,
+                letzter_wert: _,
+            } => fahrtrichtung,
+        }
     }
 
     /// Die aktuell eingestellte Fahrtrichtung, falls bekannt.
@@ -1173,38 +813,6 @@ impl Zweileiter {
 }
 
 impl Zweileiter {
-    /// Umdrehen der aktuellen Fahrtrichtung.
-    ///
-    /// ## Errors
-    ///
-    /// Fehler beim Ändern der Polarität der Geschwindigkeits-Spannung.
-    fn umdrehen_impl(
-        &mut self,
-        pwm_frequenz: NichtNegativ,
-        stopp_zeit: Duration,
-    ) -> Result<(), Fehler> {
-        fahrtrichtung_zweileiter!(self, pwm_frequenz, stopp_zeit, umschalten())
-    }
-
-    /// Einstellen der aktuellen Fahrtrichtung.
-    ///
-    /// ## Errors
-    ///
-    /// Fehler beim Einstellen der Polarität der Geschwindigkeits-Spannung.
-    fn fahrtrichtung_impl(
-        &mut self,
-        neue_fahrtrichtung: Fahrtrichtung,
-        pwm_frequenz: NichtNegativ,
-        stopp_zeit: Duration,
-    ) -> Result<(), Fehler> {
-        fahrtrichtung_zweileiter!(
-            self,
-            pwm_frequenz,
-            stopp_zeit,
-            einstellen(neue_fahrtrichtung.into())
-        )
-    }
-
     /// Wie viele Anschlüsse zum einstellen der Geschwindigkeit wurden konfiguriert?
     #[must_use]
     pub fn ks_länge(&self) -> Option<usize> {

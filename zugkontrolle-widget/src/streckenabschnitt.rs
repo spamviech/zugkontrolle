@@ -22,13 +22,12 @@ use iced_widget::{
     scrollable::{self, Scrollable},
     text_input::{self, TextInput},
 };
-use zugkontrolle_anschluss::{
-    OutputSerialisiert, de_serialisieren::Serialisiere as _, polarität::Polarität,
-};
+use zugkontrolle_anschluss::{OutputSerialisiert, polarität::Polarität};
 use zugkontrolle_argumente::I2cSettings;
 use zugkontrolle_gleis::steuerung::{
     geschwindigkeit,
-    streckenabschnitt::{Name, Streckenabschnitt, StreckenabschnittSerialisiert},
+    status::StreckenabschnittStatus,
+    streckenabschnitt::{Name, StreckenabschnittSerialisiert},
 };
 use zugkontrolle_gleise::Gleise;
 use zugkontrolle_typen::farbe::Farbe;
@@ -265,12 +264,12 @@ where
 
     /// Extrahiere zur Anzeige benötigte Informationen aus einen [`Streckenabschnitt`].
     fn iter_map(
-        (name, streckenabschnitt): (&Name, &Streckenabschnitt),
+        (name, streckenabschnitt): (&Name, &StreckenabschnittStatus),
     ) -> (UniCaseOrd<Name>, (String, Farbe, OutputSerialisiert)) {
-        let anschluss = &*streckenabschnitt.lock_anschluss();
+        let anschluss = streckenabschnitt.serialisiert.anschluss_ref();
         (
             UniCaseOrd::neu(name.clone()),
-            (anschluss.to_string(), streckenabschnitt.farbe(), anschluss.serialisiere()),
+            (anschluss.to_string(), streckenabschnitt.serialisiert.farbe(), anschluss.clone()),
         )
     }
 

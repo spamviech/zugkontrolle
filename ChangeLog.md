@@ -5,6 +5,18 @@
 - Ersetzte Zugtyp/Leiter Typ-Parameter durch `enum`.
   - Dadurch wird ein neues Speicherformat benötigt.
   - Es können alle Speicherdateien geladen werden, unabhängig vom Zugtyp.
+- Pläne referenzieren Steuerungen nur noch über Ids (`GleisId`) und Namen (Geschwindigkeit, Streckenabschnitt).
+  - Im Speicherformat (v6) werden dafür die Gleis-Ids (`Repräsentation`) und Namen gespeichert.
+  - Pläne mit unbekannten Referenzen werden beim Laden übersprungen (`LadenFehler::UnbekannteReferenz`).
+  - Ältere Speicherformate werden beim Laden entsprechend konvertiert.
+- Hardware wird ausschließlich durch einen eigenen Modell-Thread über Id-basierte Befehle angesteuert.
+  - Die GUI führt nur eine Statuskopie und sendet Aktionen sowie Lebenszyklusbefehle an das Modell.
+  - Geräte- und Planaktionen werden asynchron ausgeführt.
+  - Kontakte und deren Lebenszyklus werden vom Modell verwaltet.
+- Korrigiere die Aktualisierung des GUI-Zustands bei fehlgeschlagenen Reservierungen.
+- Korrigiere Gleisaktionen und Richtungssteuerungen nach Änderungen am Modell-Thread.
+- Warte beim Entfernen von Gleisen auf laufende Weichen-Aufgaben.
+- Erzeuge Lizenzinformationen nur für das aktuelle Build-Ziel.
 
 ## 5.1.0
 

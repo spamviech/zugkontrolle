@@ -3,7 +3,6 @@
 use std::fmt::Debug;
 
 use iced::{Element, Renderer};
-use zugkontrolle_anschluss::de_serialisieren::Serialisiere as _;
 use zugkontrolle_argumente::I2cSettings;
 use zugkontrolle_gleis::id::AnyIdSteuerungSerialisiert;
 use zugkontrolle_gleis::{
@@ -182,7 +181,7 @@ impl AuswahlZustand {
             AuswahlZustand::Geschwindigkeit(startwert) => {
                 let geschwindigkeiten =
                     gleise.aus_allen_geschwindigkeiten(|name, geschwindigkeit| {
-                        (name.clone(), geschwindigkeit.serialisiere())
+                        (name.clone(), geschwindigkeit.serialisiert.clone())
                     });
                 let leiter_variante = gleise.zugtyp().leiter;
                 Element::from(geschwindigkeit::Auswahl::neu(

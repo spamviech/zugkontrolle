@@ -16,6 +16,7 @@ members = [
     "zugkontrolle-argumente",
     "zugkontrolle-gleis",
     "zugkontrolle-gleise",
+    "zugkontrolle-modell",
     "zugkontrolle-lizenzen",
     "zugkontrolle-lizenzen-macros",
     "zugkontrolle-macros",
@@ -31,7 +32,7 @@ readme = "README.md"
 edition = "2024"
 license = "MIT"
 publish = false
-rust-version = "1.98.1"
+rust-version = "1.101.0"
 repository = "https://github.com/spamviech/zugkontrolle"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -39,11 +40,13 @@ repository = "https://github.com/spamviech/zugkontrolle"
 strip = "symbols"
 lto = "fat"
 panic = "abort"
+trim-paths = "object"
 
 [profile.dev]
 strip = "none"
 lto = "thin"
 panic = "abort"
+trim-paths = "object"
 
 [features]
 default = []
@@ -277,17 +280,21 @@ version = "3.0.0"
 path = "zugkontrolle-gleise"
 version = "3.0.0"
 
+[workspace.dependencies.zugkontrolle-modell]
+path = "zugkontrolle-modell"
+version = "1.0.0"
+
 [workspace.dependencies.zugkontrolle-id]
 path = "zugkontrolle-id"
 version = "1.1.0"
 
 [workspace.dependencies.zugkontrolle-lizenzen]
 path = "zugkontrolle-lizenzen"
-version = "2.0.0"
+version = "2.0.1"
 
 [workspace.dependencies.zugkontrolle-lizenzen-macros]
 path = "zugkontrolle-lizenzen-macros"
-version = "1.0.0"
+version = "2.0.0"
 features = []
 
 [workspace.dependencies.zugkontrolle-macros]
@@ -311,6 +318,7 @@ path = "zugkontrolle-widget"
 version = "3.0.0"
 
 [workspace.dependencies]
+smol = "2.0.2"
 associated_list = "0.2.0"
 async-io = "2.3.0"
 cargo_metadata = "0.23.1"

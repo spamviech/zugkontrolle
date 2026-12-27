@@ -15,7 +15,7 @@ jobs:
         with:
           message: |
             Please complete the following tasks before merging this PR:
-            - [ ] update dependencies (`cargo update` + check `cargo outdated`)
+            - [ ] update dependencies (`cargo update`)
             - [ ] update `zugkontrolle-macros/lizenzen` folder
               - clean current licenses
               - run `fetch_licenses.py`

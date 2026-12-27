@@ -20,14 +20,14 @@ use zugkontrolle_typen::{
     winkel::{self, Winkel},
 };
 
-use crate::steuerung::kontakt::{Kontakt, KontaktSerialisiert, MitKontakt};
+use crate::steuerung::kontakt::{KontaktAnzeige, KontaktSerialisiert, MitKontakt};
 
 /// Definition einer Kurve.
 ///
 /// Bei extremen Winkeln (<0, >180°) wird in negativen x-Werten gezeichnet!
 #[alias_serialisiert_unit(KontaktSerialisiert)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Kurve<Anschluss = Option<Kontakt>> {
+pub struct Kurve<Anschluss = Option<KontaktAnzeige>> {
     /// Der Radius auf dem Canvas.
     pub radius: Skalar,
     /// Der Winkel der Kurve.

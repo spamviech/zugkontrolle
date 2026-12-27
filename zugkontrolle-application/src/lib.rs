@@ -1,24 +1,20 @@
 //! [`Application`](iced::Application) für die Gleis-Anzeige.
 
-use std::{
-    convert::identity,
-    fmt::Debug,
-    sync::{
-        Arc,
-        mpsc::{Sender, channel},
-    },
-    time::Instant,
-};
+use std::{fmt::Debug, sync::Arc, time::Instant};
 
 use flexi_logger::FlexiLoggerError;
 use iced::{Element, Renderer, Settings, Size, Subscription, Task, window};
 use iced_futures::subscription;
 use parking_lot::RwLock;
+use smol::channel;
 use zugkontrolle_anschluss::{InitFehler, Lager};
 use zugkontrolle_argumente::{Argumente, I2cSettings};
-use zugkontrolle_gleis::steuerung::streckenabschnitt::Name as StreckenabschnittName;
+use zugkontrolle_gleis::steuerung::{
+    plan::AktionEnum, streckenabschnitt::Name as StreckenabschnittName,
+};
 use zugkontrolle_gleis::zugtyp::Zugtyp;
 use zugkontrolle_gleise::Gleise;
+use zugkontrolle_modell::{Modell, ModellHandle};
 use zugkontrolle_typen::{canvas::Position, farbe::Farbe, vektor::Vektor};
 use zugkontrolle_widget::{
     auswahl::AuswahlZustand,
@@ -51,7 +47,9 @@ pub struct MessageBox {
 pub struct Zugkontrolle {
     /// Alle Gleise, Streckenabschnitte, und Geschwindigkeiten.
     gleise: Gleise<Nachricht>,
-    /// Noch verfügbare Anschlüsse.
+    /// Modell-Thread, der sämtliche Hardware-Geräte besitzt.
+    modell: ModellHandle,
+    /// Noch verfügbare Anschlüsse für den bestandskompatiblen Ladepfad.
     lager: Arc<RwLock<Lager>>,
     /// Der Stil für verwendete [`Scrollable-Widgets`](iced::widget::Scrollable).
     scrollable_style: style::sammlung::Sammlung,
@@ -78,9 +76,6 @@ pub struct Zugkontrolle {
     auswahl_zustand: Option<AuswahlZustand>,
     /// Der aktuelle Zustand des [`Mitteilungs-Widgets`](MessageBox).
     message_box: Option<MessageBox>,
-    /// Sender für asynchrone [Nachrichten](Nachricht), die über einen [`Kanal`](channel) gesendet
-    /// werden.
-    sender: Sender<Nachricht>,
     /// Empfänger für asynchrone [Nachrichten](Nachricht), die über einen [`Kanal`](channel)
     /// gesendet werden.
     empfänger: Empfänger<Nachricht>,
@@ -95,6 +90,21 @@ pub enum Fehler {
     FlexiLogger(FlexiLoggerError),
     /// Ein Fehler beim Initialisieren der Pins und I2C-Busse.
     Anschluss(InitFehler),
+}
+
+/// Wandle das Ergebnis des Dateidialogs in eine Anwendungsnachricht um.
+fn datei_dialog_task(dialog: speichern_laden::ZeigeDateiDialog) -> Task<Nachricht> {
+    Task::perform(dialog.0, |nachricht| match nachricht {
+        speichern_laden::Nachricht::Speichern(file_handle) => {
+            Nachricht::Speichern(file_handle.path().to_str().unwrap_or_default().to_owned())
+        },
+        speichern_laden::Nachricht::Laden(file_handle) => {
+            Nachricht::Laden(file_handle.path().to_str().unwrap_or_default().to_owned())
+        },
+        speichern_laden::Nachricht::Abgebrochen => {
+            Nachricht::AsyncAktualisieren { gleise_neuzeichnen: false }
+        },
+    })
 }
 
 impl Zugkontrolle {
@@ -169,7 +179,7 @@ impl Zugkontrolle {
             };
         }
 
-        let (sender, receiver) = channel();
+        let (sender, receiver) = channel::unbounded();
 
         let gleise = Gleise::neu(
             zugtyp,
@@ -179,8 +189,11 @@ impl Zugkontrolle {
             sender.clone(),
         );
 
+        let modell = Modell::starten(Arc::clone(&lager), sender);
+
         let zugkontrolle = Zugkontrolle {
             gleise,
+            modell,
             lager,
             scrollable_style: style::sammlung::Sammlung::neu(10.),
             i2c_settings,
@@ -194,7 +207,6 @@ impl Zugkontrolle {
             bewegung: None,
             auswahl_zustand: None,
             message_box: None,
-            sender,
             empfänger: Empfänger::neu(receiver, ()),
         };
 
@@ -243,62 +255,67 @@ impl Zugkontrolle {
                 name,
                 farbe,
                 anschluss_definition,
-            ) => self.streckenabschnitt_hinzufügen(
+            ) => {
+                command = self.streckenabschnitt_hinzufügen(
+                    geschwindigkeit,
+                    &name,
+                    farbe,
+                    anschluss_definition,
+                );
+            },
+            Nachricht::StreckenabschnittHinzufügenAbgeschlossen {
+                name,
+                serialisiert,
                 geschwindigkeit,
-                &name,
-                farbe,
-                anschluss_definition,
+                ergebnis,
+            } => self.streckenabschnitt_hinzufügen_abgeschlossen(
+                name,
+                serialisiert,
+                geschwindigkeit,
+                ergebnis,
             ),
             Nachricht::LöscheStreckenabschnitt(streckenabschnitt_name) => {
-                self.streckenabschnitt_löschen(&streckenabschnitt_name);
+                command = self.streckenabschnitt_löschen(&streckenabschnitt_name);
             },
-            Nachricht::SetzeStreckenabschnitt(any_id) => {
-                self.gleis_setzte_streckenabschnitt(any_id);
-            },
+            Nachricht::SetzeStreckenabschnitt(id) => self.gleis_setzte_streckenabschnitt(id),
             Nachricht::StreckenabschnittFestlegen(festlegen) => {
                 self.streckenabschnitt_festlegen(festlegen);
             },
-            Nachricht::ZeigeDateiDialog(zeige_datei_dialog) => {
-                command =
-                    Task::perform(zeige_datei_dialog.0, identity).map(
-                        |nachricht| match nachricht {
-                            speichern_laden::Nachricht::Speichern(file_handle) => {
-                                Nachricht::Speichern(
-                                    file_handle.path().to_str().unwrap_or_default().to_owned(),
-                                )
-                            },
-                            speichern_laden::Nachricht::Laden(file_handle) => Nachricht::Laden(
-                                file_handle.path().to_str().unwrap_or_default().to_owned(),
-                            ),
-                            speichern_laden::Nachricht::Abgebrochen => {
-                                Nachricht::AsyncAktualisieren { gleise_neuzeichnen: false }
-                            },
-                        },
-                    );
+            Nachricht::ZeigeDateiDialog(dialog) => command = datei_dialog_task(dialog),
+            Nachricht::Speichern(pfad) => command = self.speichern(pfad),
+            Nachricht::EntferneSpeichernFarbe(zeit) => self.entferne_speichern_farbe(zeit),
+            Nachricht::Laden(pfad) => command = self.laden(pfad),
+            Nachricht::LadenAbgeschlossen { pfad, ergebnis } => {
+                self.laden_abgeschlossen(&pfad, ergebnis);
             },
-            Nachricht::Speichern(pfad) => {
-                command = self.speichern(pfad);
+            Nachricht::AktionGeschwindigkeit(aktion) => {
+                self.modell_aktion_ausführen(AktionEnum::Geschwindigkeit(aktion));
             },
-            Nachricht::EntferneSpeichernFarbe(nachricht_zeit) => {
-                self.entferne_speichern_farbe(nachricht_zeit);
-            },
-            Nachricht::Laden(pfad) => self.laden(pfad),
-            Nachricht::AktionGeschwindigkeit(aktion) => self.async_aktion_ausführen(
-                aktion,
-                Some(Nachricht::AsyncAktualisieren { gleise_neuzeichnen: false }),
-            ),
             Nachricht::HinzufügenGeschwindigkeit(name, geschwindigkeit_save) => {
-                self.geschwindigkeit_hinzufügen(name, geschwindigkeit_save);
+                command = self.geschwindigkeit_hinzufügen(name, geschwindigkeit_save);
             },
-            Nachricht::LöscheGeschwindigkeit(name) => self.geschwindigkeit_entfernen(&name),
+            Nachricht::GeschwindigkeitHinzufügenAbgeschlossen { name, serialisiert, ergebnis } => {
+                self.geschwindigkeit_hinzufügen_abgeschlossen(name, serialisiert, ergebnis);
+            },
+            Nachricht::LöscheGeschwindigkeit(name) => {
+                command = self.geschwindigkeit_entfernen(&name);
+            },
             Nachricht::AnschlüsseAnpassen(anschlüsse_anpassen) => {
-                self.anschlüsse_anpassen(anschlüsse_anpassen);
+                command = self.anschlüsse_anpassen(anschlüsse_anpassen);
             },
-            Nachricht::StreckenabschnittUmschalten(aktion) => self.aktion_ausführen(aktion),
-            Nachricht::WeicheSchalten(aktion) => self.async_aktion_ausführen(aktion, None),
+            Nachricht::GleisSteuerungAbgeschlossen { gleis, ergebnis } => {
+                self.gleis_steuerung_abgeschlossen(gleis, ergebnis);
+            },
+            Nachricht::StreckenabschnittUmschalten(aktion) => {
+                self.modell_aktion_ausführen(AktionEnum::Streckenabschnitt(aktion));
+            },
+            Nachricht::WeicheSchalten(aktion) => {
+                self.modell_aktion_ausführen(AktionEnum::Schalten(aktion));
+            },
             Nachricht::GleiseZustandAktualisieren(nachricht) => {
                 self.gleise_zustand_aktualisieren(nachricht);
             },
+            Nachricht::Modell(ereignis) => self.gleise.modell_ereignis(&ereignis),
             Nachricht::Thema(thema) => self.setze_thema(thema),
             Nachricht::AuswahlFenster(auswahl_zustand) => {
                 self.aktualisiere_auswahlzustand(auswahl_zustand);

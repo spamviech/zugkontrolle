@@ -33,8 +33,8 @@ use crate::{
     },
 };
 
-/// Steuerung einer [`SKurvenWeiche`].
-type Steuerung = steuerung::weiche::Weiche<Richtung, RichtungAnschlüsse>;
+/// GUI-Kopie einer [`SKurvenWeiche`].
+type Steuerung = AnschlüsseSerialisiert;
 /// Serialisierbare Darstellung der Steuerung einer [`SKurvenWeiche`].
 type AnschlüsseSerialisiert =
     steuerung::weiche::WeicheSerialisiert<Richtung, RichtungAnschlüsseSerialisiert>;

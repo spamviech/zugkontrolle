@@ -15,8 +15,10 @@ use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::Aktualisieren,
         geschwindigkeit::{GeschwindigkeitSerialisiert, Name as GeschwindigkeitName},
-        plan::{AktionGeschwindigkeit, AktionStreckenabschnitt, AnyAktionSchalten, AsyncNachricht},
-        streckenabschnitt::Name as StreckenabschnittName,
+        plan::{
+            AktionGeschwindigkeit, AktionStreckenabschnitt, AnyAktionSchalten, LaufzeitIds, PlanIds,
+        },
+        streckenabschnitt::{Name as StreckenabschnittName, StreckenabschnittSerialisiert},
     },
     weiche::{
         dreiwege::{DreiwegeWeiche, DreiwegeWeicheUnit},
@@ -30,6 +32,7 @@ use zugkontrolle_gleise::{
     nachricht::{Nachricht as GleiseNachricht, ZustandAktualisieren},
 };
 use zugkontrolle_id::GleisId;
+use zugkontrolle_modell::Ereignis;
 use zugkontrolle_typen::{
     farbe::Farbe, klick_quelle::KlickQuelle, skalar::Skalar, vektor::Vektor, winkel::Winkel,
 };
@@ -80,7 +83,7 @@ pub(crate) enum NachrichtClone {
     Skalieren(Skalar),
     /// Eine Aktion einer [Geschwindigkeit](crate::steuerung::geschwindigkeit::Geschwindigkeit)
     /// im [`Fahren`](Modus::Fahren)-Modus.
-    AktionGeschwindigkeit(AktionGeschwindigkeit),
+    AktionGeschwindigkeit(AktionGeschwindigkeit<GeschwindigkeitName>),
     /// Wechsle den aktuellen Modus.
     Modus(Modus),
     /// Ändere das aktuelle Anzeige-[`Thema`].
@@ -177,6 +180,17 @@ pub enum Nachricht {
         /// Der verwendete [`OutputAnschluss`](crate::anschluss::OutputAnschluss).
         OutputSerialisiert,
     ),
+    /// Antwort auf das Reservieren eines Streckenabschnitts.
+    StreckenabschnittHinzufügenAbgeschlossen {
+        /// Name des Streckenabschnitts.
+        name: StreckenabschnittName,
+        /// Angeforderte Konfiguration.
+        serialisiert: StreckenabschnittSerialisiert,
+        /// Zugeordnete Geschwindigkeit.
+        geschwindigkeit: Option<GeschwindigkeitName>,
+        /// Initialstatus oder Reservierungsfehler.
+        ergebnis: Result<zugkontrolle_modell::Status, String>,
+    },
     /// Lösche einen [`Streckenabschnitt`](crate::steuerung::streckenabschnitt::Streckenabschnitt).
     LöscheStreckenabschnitt(StreckenabschnittName),
     /// Setze den [`Streckenabschnitt`](crate::steuerung::streckenabschnitt::Streckenabschnitt) des
@@ -197,21 +211,50 @@ pub enum Nachricht {
     EntferneSpeichernFarbe(Instant),
     /// Laden aus dem übergebenen Pfad.
     Laden(String),
+    /// Modell-Thread hat das Reservieren der geladenen Hardware beendet.
+    LadenAbgeschlossen {
+        /// Pfad der geladenen Datei.
+        pfad: String,
+        /// Initialstatus oder Fehler aus dem Modell-Thread.
+        ergebnis: Result<zugkontrolle_modell::LadenErgebnis, String>,
+    },
     /// Eine Aktion einer [Geschwindigkeit](crate::steuerung::geschwindigkeit::Geschwindigkeit) im
     /// [`Fahren`](Modus::Fahren)-Modus.
-    AktionGeschwindigkeit(AktionGeschwindigkeit),
+    AktionGeschwindigkeit(AktionGeschwindigkeit<GeschwindigkeitName>),
     /// Hinzufügen einer neuen
     /// [`Geschwindigkeit`](crate::steuerung::geschwindigkeit::Geschwindigkeit).
     HinzufügenGeschwindigkeit(GeschwindigkeitName, GeschwindigkeitSerialisiert),
+    /// Antwort auf das Reservieren einer Geschwindigkeit.
+    GeschwindigkeitHinzufügenAbgeschlossen {
+        /// Name der Geschwindigkeit.
+        name: GeschwindigkeitName,
+        /// Angeforderte Konfiguration.
+        serialisiert: GeschwindigkeitSerialisiert,
+        /// Initialstatus oder Reservierungsfehler.
+        ergebnis: Result<zugkontrolle_modell::Status, String>,
+    },
     /// Löschen einer [`Geschwindigkeit`](crate::steuerung::geschwindigkeit::Geschwindigkeit).
     LöscheGeschwindigkeit(GeschwindigkeitName),
     /// Anpassen der Anschlüsse eines Gleises.
     AnschlüsseAnpassen(AnyIdSteuerungSerialisiert),
+    /// Antwort des Modell-Threads auf das Anpassen einer Gleissteuerung.
+    GleisSteuerungAbgeschlossen {
+        /// Die angepasste Gleissteuerung.
+        gleis: AnyIdSteuerungSerialisiert,
+        /// Initialstatus oder Reservierungsfehler.
+        ergebnis: Result<Option<zugkontrolle_modell::Status>, String>,
+    },
     /// Ein Gleis mit [`Streckenabschnitt`](crate::steuerung::Streckenabschnitt) ohne spezielle
     /// Aktion wurde im [`Fahren`](Modus::Fahren)-Modus angeklickt.
-    StreckenabschnittUmschalten(AktionStreckenabschnitt),
+    StreckenabschnittUmschalten(AktionStreckenabschnitt<StreckenabschnittName>),
     /// Ein [Weiche](steuerung::Weiche) wurde im [`Fahren`](Modus::Fahren)-Modus angeklickt.
-    WeicheSchalten(AnyAktionSchalten),
+    WeicheSchalten(
+        AnyAktionSchalten<
+            <LaufzeitIds as PlanIds>::GeradeWeiche,
+            <LaufzeitIds as PlanIds>::KurvenWeiche,
+            <LaufzeitIds as PlanIds>::DreiwegeWeiche,
+        >,
+    ),
     /// Eine GUI-Nachricht für Änderungen des Zustandes des [`Gleise`](crate::gleise::Gleise)-Typs.
     ///
     /// Notwendig, weil die [`update`](iced::widget::canvas::Program::update)-Methode keinen `&mut
@@ -224,9 +267,9 @@ pub enum Nachricht {
     AuswahlFenster(Option<AuswahlZustand>),
     /// Aktualisiere die [`MessageBox`].
     MessageBox(Option<MessageBox>),
-    /// Dummy-Nachricht, damit die [`view`](iced::Application::view)-Methode erneut aufgerufen wird.
-    ///
-    /// Signalisiert eine Anzeige-relevante Änderung, die nicht durch das GUI ausgelöst wurde.
+    /// Eine Zustandsänderung aus dem Modell-Thread.
+    Modell(Ereignis),
+    /// Signalisiert eine asynchrone Änderung und aktualisiert bei Bedarf das Canvas.
     AsyncAktualisieren {
         /// Soll das Canvas der [`Gleise`](zugkontrolle_gleise::Gleise)-Struktur neu gezeichnet
         /// werden.
@@ -309,16 +352,15 @@ impl From<GleiseNachricht> for Nachricht {
     }
 }
 
-impl From<AsyncNachricht> for Nachricht {
-    fn from(fehler: AsyncNachricht) -> Self {
-        match fehler {
-            AsyncNachricht::Aktualisieren => {
-                Nachricht::AsyncAktualisieren { gleise_neuzeichnen: true }
-            },
-            AsyncNachricht::Fehler { titel, nachricht } => {
-                Nachricht::MessageBox(Some(MessageBox { titel, nachricht }))
-            },
-        }
+impl From<Ereignis> for Nachricht {
+    fn from(ereignis: Ereignis) -> Self {
+        Nachricht::Modell(ereignis)
+    }
+}
+
+impl From<Aktualisieren> for Nachricht {
+    fn from(_value: Aktualisieren) -> Self {
+        Nachricht::AsyncAktualisieren { gleise_neuzeichnen: true }
     }
 }
 
@@ -332,12 +374,6 @@ impl From<streckenabschnitt::AnzeigeNachricht> for Nachricht {
                 Nachricht::AuswahlFenster(Some(AuswahlZustand::Streckenabschnitt(None)))
             },
         }
-    }
-}
-
-impl From<Aktualisieren> for Nachricht {
-    fn from(_value: Aktualisieren) -> Self {
-        Nachricht::AsyncAktualisieren { gleise_neuzeichnen: true }
     }
 }
 

@@ -23,6 +23,11 @@ log.workspace = true
 nonempty.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
+smol.workspace = true
+
+[dev-dependencies]
+bincode-next.workspace = true
+zugkontrolle-argumente.workspace = true
 
 [lints]
 workspace = true

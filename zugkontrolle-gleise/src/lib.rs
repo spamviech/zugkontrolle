@@ -1,6 +1,6 @@
 //! Verwalten und Anzeige der Gleis-Definitionen auf einem [`Canvas`](iced::widget::canvas::Canvas).
 
-use std::{collections::HashMap, fmt::Debug, io, mem, sync::mpsc::Sender, time::Instant};
+use std::{collections::HashMap, fmt::Debug, io, mem, time::Instant};
 
 use bincode_next::error::EncodeError;
 use iced::{
@@ -12,15 +12,18 @@ use iced::{
     },
 };
 use nonempty::NonEmpty;
+use smol::channel::Sender;
 use zugkontrolle_argumente::ModusArgument;
 use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::Aktualisieren,
-        geschwindigkeit::{self, Geschwindigkeit},
-        streckenabschnitt::{self, Streckenabschnitt},
+        geschwindigkeit,
+        status::{GeschwindigkeitStatus, StreckenabschnittStatus},
+        streckenabschnitt,
     },
     zugtyp::Zugtyp,
 };
+use zugkontrolle_modell::{Ereignis, LadenDaten};
 use zugkontrolle_typen::{
     canvas::{Cache, Position},
     klick_quelle::KlickQuelle,
@@ -106,6 +109,8 @@ pub struct Gleise<AktualisierenNachricht> {
 impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     /// Erstelle ein neues, leeres [`Gleise`]-struct.
     #[must_use]
+    /// Der Nachrichtenkanal sollte unbegrenzt sein, da Aktualisierungen nicht blockierend gesendet
+    /// werden.
     pub fn neu(
         zugtyp: Zugtyp,
         modus: Modus,
@@ -123,6 +128,21 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
             modus: ModusDaten::neu(modus),
             sender,
         }
+    }
+
+    /// Erzeuge die Hardware-Beschreibungen des aktuellen GUI-Zustands für den Modell-Thread.
+    #[must_use]
+    pub fn laden_daten(&self) -> LadenDaten {
+        self.zustand.laden_daten()
+    }
+
+    /// Verarbeite ein Ereignis aus dem Modell-Thread und erzwinge nötiges Neuzeichnen.
+    pub fn modell_ereignis(&mut self, ereignis: &Ereignis) {
+        match ereignis {
+            Ereignis::Status(_) => self.zustand.modell_status(ereignis),
+            Ereignis::AusführungBeendet { id: _, ergebnis: _ } => {},
+        }
+        self.erzwinge_neuzeichnen();
     }
 
     /// Erzwinge ein neuzeichnen des Canvas.
@@ -227,9 +247,9 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn streckenabschnitt_hinzufügen(
         &mut self,
         name: streckenabschnitt::Name,
-        streckenabschnitt: Streckenabschnitt,
+        streckenabschnitt: StreckenabschnittStatus,
         geschwindigkeit: Option<geschwindigkeit::Name>,
-    ) -> Option<(Streckenabschnitt, Option<geschwindigkeit::Name>)> {
+    ) -> Option<(StreckenabschnittStatus, Option<geschwindigkeit::Name>)> {
         self.zustand.streckenabschnitt_hinzufügen(name, streckenabschnitt, geschwindigkeit)
     }
 
@@ -241,10 +261,8 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn streckenabschnitt<'s>(
         &'s self,
         name: &streckenabschnitt::Name,
-    ) -> Result<&'s Streckenabschnitt, StreckenabschnittEntferntFehler> {
-        self.zustand
-            .streckenabschnitt(name)
-            .map(|(streckenabschnitt, _steuerung)| streckenabschnitt)
+    ) -> Result<&'s StreckenabschnittStatus, StreckenabschnittEntferntFehler> {
+        self.zustand.streckenabschnitt_status(name)
     }
 
     /// Erhalte eine veränderliche Referenz auf einen Streckenabschnitt (falls vorhanden).
@@ -255,10 +273,8 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn streckenabschnitt_mut<'s>(
         &'s mut self,
         name: &streckenabschnitt::Name,
-    ) -> Result<&'s mut Streckenabschnitt, StreckenabschnittEntferntFehler> {
-        self.zustand
-            .streckenabschnitt_mut(name)
-            .map(|(streckenabschnitt, _steuerung)| streckenabschnitt)
+    ) -> Result<&'s mut StreckenabschnittStatus, StreckenabschnittEntferntFehler> {
+        self.zustand.streckenabschnitt_mut(name).map(|(status, _steuerung)| status)
     }
 
     /// Entferne einen Streckenabschnitt.
@@ -271,24 +287,22 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn streckenabschnitt_entfernen(
         &mut self,
         name: &streckenabschnitt::Name,
-    ) -> Result<Streckenabschnitt, StreckenabschnittEntferntFehler> {
-        self.zustand
-            .streckenabschnitt_entfernen(name)
-            .map(|(streckenabschnitt, _geschwindigkeit)| streckenabschnitt)
+    ) -> Result<StreckenabschnittStatus, StreckenabschnittEntferntFehler> {
+        self.zustand.streckenabschnitt_entfernen(name).map(|(status, _geschwindigkeit)| status)
     }
 
     /// Alle aktuell bekannten Streckenabschnitte.
     pub fn aus_allen_streckenabschnitten<T, C>(
         &self,
-        funktion: impl for<'s> Fn(&'s streckenabschnitt::Name, &'s Streckenabschnitt) -> T,
+        funktion: impl for<'s> Fn(&'s streckenabschnitt::Name, &'s StreckenabschnittStatus) -> T,
     ) -> C
     where
         C: FromIterator<T>,
     {
         self.zustand
-            .streckenabschnitte()
+            .streckenabschnitt_status_map()
             .iter()
-            .map(|(name, (streckenabschnitt, _geschwindigkeit))| funktion(name, streckenabschnitt))
+            .map(|(name, (status, _geschwindigkeit))| funktion(name, status))
             .collect()
     }
 
@@ -298,9 +312,9 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn geschwindigkeit_hinzufügen(
         &mut self,
         name: geschwindigkeit::Name,
-        geschwindigkeit: Geschwindigkeit,
-    ) -> Option<Geschwindigkeit> {
-        self.zustand.geschwindigkeit_hinzufügen(name, geschwindigkeit)
+        status: GeschwindigkeitStatus,
+    ) -> Option<GeschwindigkeitStatus> {
+        self.zustand.geschwindigkeit_hinzufügen(name, status)
     }
 
     /// Erhalte eine Referenz auf einen Streckenabschnitt (falls vorhanden).
@@ -311,8 +325,8 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn geschwindigkeit<'s>(
         &'s self,
         name: &geschwindigkeit::Name,
-    ) -> Result<&'s Geschwindigkeit, GeschwindigkeitEntferntFehler> {
-        self.zustand.geschwindigkeit(name)
+    ) -> Result<&'s GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
+        self.zustand.geschwindigkeit_status(name)
     }
 
     /// Erhalte eine veränderliche Referenz auf einen Streckenabschnitt (falls vorhanden).
@@ -323,7 +337,7 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn geschwindigkeit_mut<'s>(
         &'s mut self,
         name: &geschwindigkeit::Name,
-    ) -> Result<&'s mut Geschwindigkeit, GeschwindigkeitEntferntFehler> {
+    ) -> Result<&'s mut GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
         self.zustand.geschwindigkeit_mut(name)
     }
 
@@ -337,33 +351,33 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn geschwindigkeit_entfernen(
         &mut self,
         name: &geschwindigkeit::Name,
-    ) -> Result<Geschwindigkeit, GeschwindigkeitEntferntFehler> {
+    ) -> Result<GeschwindigkeitStatus, GeschwindigkeitEntferntFehler> {
         self.zustand.geschwindigkeit_entfernen(name)
     }
 
     /// Alle aktuell bekannten Geschwindigkeiten.
     pub fn mit_allen_geschwindigkeiten(
         &self,
-        mut funktion: impl FnMut(&geschwindigkeit::Name, &Geschwindigkeit),
+        mut funktion: impl FnMut(&geschwindigkeit::Name, &GeschwindigkeitStatus),
     ) {
         self.zustand
-            .geschwindigkeiten()
+            .geschwindigkeits_status()
             .iter()
-            .for_each(|(name, geschwindigkeit)| funktion(name, geschwindigkeit));
+            .for_each(|(name, status)| funktion(name, status));
     }
 
     /// Alle aktuell bekannten Geschwindigkeiten.
     pub fn aus_allen_geschwindigkeiten<T, C>(
         &self,
-        mut funktion: impl FnMut(&geschwindigkeit::Name, &Geschwindigkeit) -> T,
+        mut funktion: impl FnMut(&geschwindigkeit::Name, &GeschwindigkeitStatus) -> T,
     ) -> C
     where
         C: FromIterator<T>,
     {
         self.zustand
-            .geschwindigkeiten()
+            .geschwindigkeits_status()
             .iter()
-            .map(|(name, geschwindigkeit)| funktion(name, geschwindigkeit))
+            .map(|(name, status)| funktion(name, status))
             .collect()
     }
 

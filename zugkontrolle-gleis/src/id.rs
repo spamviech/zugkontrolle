@@ -87,10 +87,6 @@ macro_rules! mit_any_id {
         => $macro: ident ! ( $($extra_arg: expr),* $(,)? )
     ) => {{
         use $id::{Gerade, Kurve, Weiche, DreiwegeWeiche, KurvenWeiche, SKurvenWeiche, Kreuzung};
-        #[expect(
-            clippy::allow_attributes,
-            reason = "unused_qualifications trifft nicht zu, wenn es ohne use-statement verwendet wird."
-        )]
         #[allow(clippy::module_name_repetitions, reason = "Soll unqualifiziert verwendet werden")]
         match $any_id {
             Gerade( $($ident),+ ) => {
