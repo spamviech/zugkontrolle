@@ -2,6 +2,8 @@
 
 ## Unreleased changes
 
+- Der Zugtyp kann zur Laufzeit gewechselt werden.
+  - Ist die Anlage nicht leer, wird sie nach Bestätigung (wahlweise nach Speichern) entfernt.
 - Ersetzte Zugtyp/Leiter Typ-Parameter durch `enum`.
   - Dadurch wird ein neues Speicherformat benötigt.
   - Es können alle Speicherdateien geladen werden, unabhängig vom Zugtyp.

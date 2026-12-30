@@ -16,6 +16,7 @@ Andronik
 anfang
 anschlüsse
 ansi
+antwort
 anzahl
 aparicio
 argumente
@@ -30,6 +31,7 @@ auswahl
 autocfg
 Bartłomiej
 bedingung
+befehl
 begrenzung
 bein
 Bekkers
@@ -38,6 +40,8 @@ beschränkung
 beschränkungen
 beschreibung
 beschreibungen
+beschriftung
+bestätigung
 bewegung
 bidi
 bincode
@@ -210,6 +214,7 @@ länge
 lato
 Lato
 lavapipe
+Lebenszyklusbefehle
 lego
 leiter
 Levien
@@ -244,6 +249,7 @@ methoden
 miniz
 minmax
 mitte
+modell
 moduswechsel
 Monoid
 mozilla
@@ -288,6 +294,7 @@ pfad
 pfade
 Phantomtyp
 picocolors
+Planaktionen
 pläne
 podman
 polarität
@@ -331,6 +338,7 @@ Roozbeh
 Rothfels
 Roundy
 rpi_pal
+rppal
 rstar
 rstern
 rustc

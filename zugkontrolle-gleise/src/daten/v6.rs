@@ -200,7 +200,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+mod test {
     use std::{collections::HashMap, time::Duration};
 
     use zugkontrolle_anschluss::{

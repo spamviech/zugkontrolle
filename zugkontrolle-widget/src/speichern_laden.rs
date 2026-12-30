@@ -51,6 +51,39 @@ pub enum Nachricht {
     Abgebrochen,
 }
 
+/// Zeige einen Dialog zum Speichern, ausgehend von `aktueller_pfad`.
+#[must_use]
+pub fn speichern_dialog(aktueller_pfad: &str) -> ZeigeDateiDialog {
+    datei_dialog(aktueller_pfad, InterneNachricht::Speichern)
+}
+
+/// Erzeuge den zum gedrückten Knopf passenden [`AsyncFileDialog`].
+fn datei_dialog(aktueller_pfad: &str, button: InterneNachricht) -> ZeigeDateiDialog {
+    // Noch nicht existierende Dateien können nicht kanonisiert werden.
+    let pfad = Path::new(aktueller_pfad).canonicalize().unwrap_or_default();
+    let async_file_dialog = AsyncFileDialog::new()
+        .set_directory(pfad.parent().and_then(Path::to_str).unwrap_or_default())
+        .set_file_name(pfad.file_name().and_then(OsStr::to_str).unwrap_or_default())
+        .add_filter(".zug", &["zug"])
+        .add_filter("*", &["*"]);
+    let future = async move {
+        let (file_handle, erzeuge_nachricht): (_, fn(FileHandle) -> Nachricht) = match button {
+            InterneNachricht::Speichern => {
+                (async_file_dialog.set_title("Speichern").save_file().await, Nachricht::Speichern)
+            },
+            InterneNachricht::Laden => {
+                (async_file_dialog.set_title("Laden").pick_file().await, Nachricht::Laden)
+            },
+        };
+        if let Some(file_handle) = file_handle {
+            erzeuge_nachricht(file_handle)
+        } else {
+            Nachricht::Abgebrochen
+        }
+    };
+    ZeigeDateiDialog(Box::pin(future))
+}
+
 /// Widget mit Pfadauswahl und Knöpfen zum Speichern und Laden.
 pub struct SpeichernLaden<'a, Thema, R>(Element<'a, ZeigeDateiDialog, Thema, R>);
 
@@ -90,34 +123,7 @@ where
             .push(laden)
             .align_y(Alignment::End)
             .width(Length::Shrink);
-        let pfad = Path::new(aktueller_pfad).canonicalize().unwrap_or_default();
-        let mapped = Element::from(row).map(move |button| {
-            let async_file_dialog = AsyncFileDialog::new()
-                .set_directory(pfad.parent().and_then(Path::to_str).unwrap_or_default())
-                .set_file_name(pfad.file_name().and_then(OsStr::to_str).unwrap_or_default())
-                .add_filter(".zug", &["zug"])
-                .add_filter("*", &["*"]);
-            let future = async move {
-                let (file_handle, erzeuge_nachricht): (_, fn(FileHandle) -> Nachricht) =
-                    match button {
-                        InterneNachricht::Speichern => (
-                            async_file_dialog.set_title("Speichern").save_file().await,
-                            Nachricht::Speichern,
-                        ),
-                        InterneNachricht::Laden => (
-                            async_file_dialog.set_title("Laden").pick_file().await,
-                            Nachricht::Laden,
-                        ),
-                    };
-                if let Some(file_handle) = file_handle {
-                    erzeuge_nachricht(file_handle)
-                } else {
-                    Nachricht::Abgebrochen
-                }
-            };
-            let boxed_future: Pin<Box<dyn Future<Output = Nachricht> + Send>> = Box::pin(future);
-            ZeigeDateiDialog(boxed_future)
-        });
+        let mapped = Element::from(row).map(move |button| datei_dialog(aktueller_pfad, button));
         SpeichernLaden(mapped)
     }
 }

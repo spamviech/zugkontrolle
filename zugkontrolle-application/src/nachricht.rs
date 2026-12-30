@@ -46,7 +46,7 @@ use zugkontrolle_widget::{
     weiche,
 };
 
-use crate::MessageBox;
+use crate::{MessageBox, zugtyp_wechsel::ZugtypNachricht};
 
 /// Ein beliebiges Gleis ohne Anschlüsse.
 #[derive(Debug, Clone, zugkontrolle_macros::From)]
@@ -88,6 +88,8 @@ pub(crate) enum NachrichtClone {
     Modus(Modus),
     /// Ändere das aktuelle Anzeige-[`Thema`].
     Thema(Thema),
+    /// Wechsle den Zugtyp.
+    Zugtyp(ZugtypNachricht),
     /// Aktualisiere das Auswahl-Modal.
     AuswahlModal(Option<AuswahlZustand>),
     /// Aktualisiere die [`MessageBox`].
@@ -106,6 +108,7 @@ impl From<NachrichtClone> for Nachricht {
             },
             NachrichtClone::Modus(modus) => Nachricht::Modus(modus),
             NachrichtClone::Thema(thema) => Nachricht::Thema(thema),
+            NachrichtClone::Zugtyp(nachricht) => Nachricht::Zugtyp(nachricht),
             NachrichtClone::AuswahlModal(auswahl_zustand) => {
                 Nachricht::AuswahlFenster(auswahl_zustand)
             },
@@ -153,6 +156,8 @@ pub enum Nachricht {
     },
     /// Wechsle den aktuellen Modus.
     Modus(Modus),
+    /// Wechsle den Zugtyp.
+    Zugtyp(ZugtypNachricht),
     /// Eine Nachricht des Widget zum Bewegen des angezeigten Bereichs.
     Bewegen(bewegen::Nachricht),
     /// Tick für Bewegen des angezeigten Bereichs.

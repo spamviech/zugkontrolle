@@ -8,7 +8,7 @@ use iced_futures::subscription;
 use parking_lot::RwLock;
 use smol::channel;
 use zugkontrolle_anschluss::{InitFehler, Lager};
-use zugkontrolle_argumente::{Argumente, I2cSettings};
+use zugkontrolle_argumente::{Argumente, I2cSettings, ZugtypArgument};
 use zugkontrolle_gleis::steuerung::{
     plan::AktionEnum, streckenabschnitt::Name as StreckenabschnittName,
 };
@@ -32,6 +32,7 @@ pub mod icon;
 pub mod nachricht;
 pub mod update;
 pub mod view;
+pub mod zugtyp_wechsel;
 
 /// Anzeige einer Meldung.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +77,8 @@ pub struct Zugkontrolle {
     auswahl_zustand: Option<AuswahlZustand>,
     /// Der aktuelle Zustand des [`Mitteilungs-Widgets`](MessageBox).
     message_box: Option<MessageBox>,
+    /// Gewünschter Zugtyp, solange das Entfernen des aktuellen Zustands noch bestätigt werden muss.
+    zugtyp_wechsel: Option<ZugtypArgument>,
     /// Empfänger für asynchrone [Nachrichten](Nachricht), die über einen [`Kanal`](channel)
     /// gesendet werden.
     empfänger: Empfänger<Nachricht>,
@@ -207,6 +210,7 @@ impl Zugkontrolle {
             bewegung: None,
             auswahl_zustand: None,
             message_box: None,
+            zugtyp_wechsel: None,
             empfänger: Empfänger::neu(receiver, ()),
         };
 
@@ -236,6 +240,7 @@ impl Zugkontrolle {
                 self.gleis_hinzufügen(definition_steuerung, klick_quelle, klick_höhe);
             },
             Nachricht::Modus(modus) => self.gleise.moduswechsel(modus),
+            Nachricht::Zugtyp(nachricht) => command = self.zugtyp_nachricht(nachricht),
             Nachricht::Bewegen(bewegen::Nachricht::StarteBewegung(bewegung)) => {
                 command = self.bewegung_starten(bewegung);
             },

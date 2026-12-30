@@ -11,6 +11,7 @@ use iced::{
 use iced_widget::{PickList, rule, scrollable::Scrollbar};
 use itertools::Itertools as _;
 use log::debug;
+use zugkontrolle_argumente::ZugtypArgument;
 use zugkontrolle_gleis::{
     gerade::Gerade,
     id::{AnyDefinitionId, DefinitionId},
@@ -44,6 +45,7 @@ use zugkontrolle_widget::{
 use crate::{
     MessageBox, Zugkontrolle,
     nachricht::{Nachricht, NachrichtClone},
+    zugtyp_wechsel::{self, ZugtypNachricht},
 };
 
 /// Ein Widget, dessen Nachricht sich in einen [`Nachricht`] konvertieren lässt.
@@ -90,6 +92,7 @@ impl Zugkontrolle {
             bewegung: _,
             auswahl_zustand,
             message_box,
+            zugtyp_wechsel,
             empfänger: _,
         } = self;
         let aktueller_modus = gleise.modus();
@@ -97,6 +100,7 @@ impl Zugkontrolle {
 
         let top_row = top_row(
             aktueller_modus,
+            zugtyp_wechsel::zugtyp_argument(gleise.zugtyp()),
             streckenabschnitt_aktuell.as_ref(),
             streckenabschnitt_aktuell_festlegen,
             bewegen,
@@ -151,6 +155,15 @@ impl Zugkontrolle {
                 .schließe_bei_esc(|| Nachricht::AuswahlFenster(None)),
         );
 
+        let zugtyp_modal = Modal::neu(
+            auswahl_zustand,
+            zugtyp_wechsel.map(|neu| {
+                zugtyp_wechsel::bestätigung(&gleise.zugtyp().name, neu).map(Nachricht::from)
+            }),
+        )
+        .passthrough_event(passthrough_event)
+        .schließe_bei_esc(|| Nachricht::Zugtyp(ZugtypNachricht::Abbrechen));
+
         let zeige_message_box = |MessageBox { titel, nachricht }: &MessageBox| {
             Element::new(
                 iced_aw::Card::new(
@@ -164,7 +177,7 @@ impl Zugkontrolle {
             .map(Nachricht::from)
         };
         let message_box_modal =
-            Modal::neu(auswahl_zustand, message_box.as_ref().map(zeige_message_box))
+            Modal::neu(zugtyp_modal, message_box.as_ref().map(zeige_message_box))
                 .passthrough_event(passthrough_event)
                 .schließe_bei_esc(|| Nachricht::MessageBox(None));
         message_box_modal.into()
@@ -186,6 +199,7 @@ const SKALIEREN_BREITE: f32 = 75.;
 /// Erzeuge die Widgets für die Kopfleiste.
 fn top_row<'t>(
     aktueller_modus: Modus,
+    aktueller_zugtyp: Option<ZugtypArgument>,
     streckenabschnitt_aktuell: Option<&'t (StreckenabschnittName, Farbe)>,
     streckenabschnitt_festlegen: &'t bool,
     bewegen: &'t Bewegen,
@@ -199,6 +213,11 @@ fn top_row<'t>(
         PickList::new(all::<Modus>().collect_vec(), Some(aktueller_modus), NachrichtClone::Modus);
     let thema_pick_list =
         PickList::new(all::<Thema>().collect_vec(), Some(aktuelles_thema), NachrichtClone::Thema);
+    let zugtyp_pick_list = PickList::new(
+        vec![ZugtypArgument::Märklin, ZugtypArgument::Lego],
+        aktueller_zugtyp,
+        |zugtyp| NachrichtClone::Zugtyp(ZugtypNachricht::Wählen(zugtyp)),
+    );
     let bewegen = Canvas::new(bewegen)
         .width(Length::Fixed(BEWEGEN_HÖHE))
         .height(Length::Fixed(BEWEGEN_BREITE));
@@ -244,7 +263,11 @@ fn top_row<'t>(
     }
 
     row.push(Space::new().width(Length::Fill).height(Length::Shrink))
-        .push(Element::from(speichern_laden).map(Nachricht::ZeigeDateiDialog))
+        .push(
+            Column::new()
+                .push(Element::from(speichern_laden).map(Nachricht::ZeigeDateiDialog))
+                .push(Element::from(zugtyp_pick_list).map(Nachricht::from)),
+        )
         .push(
             Element::from(
                 Button::new(Text::new("Lizenzen"))

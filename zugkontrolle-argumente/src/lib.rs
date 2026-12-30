@@ -101,7 +101,7 @@ impl Argumente {
 }
 
 /// [`Zugtyp`](crate::zugtyp::Zugtyp) für die aktuelle Session.
-#[derive(Debug, Clone, Copy, EnumArgument)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumArgument)]
 #[kommandozeilen_argumente(case: insensitive)]
 pub enum ZugtypArgument {
     /// [`Märklin`](zugkontrolle-gleis::zugtyp::märklin::MÄRKLIN).

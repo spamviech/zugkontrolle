@@ -386,6 +386,22 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
         self.zustand.zugtyp()
     }
 
+    /// Gibt es weder Gleise, Geschwindigkeiten, Streckenabschnitte, noch Pläne.
+    #[must_use]
+    pub fn ist_leer(&self) -> bool {
+        self.zustand.ist_leer()
+    }
+
+    /// Verwende einen neuen `zugtyp`.
+    ///
+    /// Dabei werden alle Gleise, Geschwindigkeiten, Streckenabschnitte und Pläne entfernt.
+    /// Die Hardware des Modell-Threads muss separat freigegeben werden.
+    pub fn setze_zugtyp(&mut self, zugtyp: Zugtyp) {
+        self.zustand = Zustand::neu(zugtyp);
+        self.moduswechsel(self.modus());
+        self.erzwinge_neuzeichnen();
+    }
+
     /// Spurweite des verwendeten Zugtyps.
     pub fn spurweite(&self) -> Spurweite {
         self.zugtyp().spurweite

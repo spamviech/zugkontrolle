@@ -214,6 +214,23 @@ impl Zustand {
         }
     }
 
+    /// Gibt es weder Gleise, Geschwindigkeiten, Streckenabschnitte, noch Pläne.
+    pub(crate) fn ist_leer(&self) -> bool {
+        let Zustand {
+            zugtyp: _,
+            geschwindigkeiten,
+            streckenabschnitte,
+            weichen_status: _,
+            kontakt_status: _,
+            gleise,
+            pläne,
+        } = self;
+        gleise.rstern.size() == 0
+            && geschwindigkeiten.is_empty()
+            && streckenabschnitte.is_empty()
+            && pläne.is_empty()
+    }
+
     /// Aktualisiere die GUI-Kopie aus einem Modell-Ereignis.
     pub(crate) fn modell_status(&mut self, ereignis: &Ereignis) {
         match ereignis {

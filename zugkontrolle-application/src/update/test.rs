@@ -1,6 +1,6 @@
 //! Regressionstests für fehlgeschlagene Reservierungen.
 
-use std::sync::Arc;
+use std::{env, fs, process, sync::Arc};
 
 use parking_lot::RwLock;
 use zugkontrolle_anschluss::{
@@ -21,6 +21,7 @@ use zugkontrolle_gleis::{
 use zugkontrolle_typen::{canvas::Position, farbe::Farbe, skalar::Skalar, winkel::Winkel};
 
 use super::*;
+use crate::zugtyp_wechsel::ZugtypNachricht;
 
 fn anwendung() -> Zugkontrolle {
     let i2c_settings =
@@ -305,4 +306,71 @@ fn weichen_bestätigung_nur_nach_erfolgreichem_ersetzen() {
     );
     assert!(app.message_box.is_none());
     assert!(!app.gleise.hat_steuerung(AnyId::Weiche(id)).expect("Weiche vorhanden"));
+}
+
+/// Füge eine Gerade hinzu, damit die Anwendung nicht mehr leer ist.
+fn gerade_hinzufügen(app: &mut Zugkontrolle) {
+    let definition = app.gleise.zugtyp().geraden.keys().next().expect("Gerade").clone();
+    let position = Position { punkt: Vektor::null_vektor(), winkel: Winkel(0.) };
+    let _id = app
+        .gleise
+        .hinzufügen(AnyDefinitionIdSteuerung::Gerade(definition, None), position, None, false)
+        .expect("Gerade hinzugefügt");
+}
+
+#[test]
+fn zugtyp_wechsel_leer_ohne_bestätigung() {
+    let mut app = anwendung();
+    drop(app.zugtyp_nachricht(ZugtypNachricht::Wählen(ZugtypArgument::Lego)));
+    assert_eq!(app.zugtyp_wechsel, None);
+    assert_eq!(app.gleise.zugtyp().name, "Lego");
+    assert_eq!(app.aktueller_pfad, "Lego.zug");
+}
+
+#[test]
+fn zugtyp_wechsel_mit_bestätigung() {
+    let mut app = anwendung();
+    gerade_hinzufügen(&mut app);
+
+    drop(app.zugtyp_nachricht(ZugtypNachricht::Wählen(ZugtypArgument::Märklin)));
+    assert_eq!(app.zugtyp_wechsel, None, "Kein Wechsel bei gleichem Zugtyp.");
+
+    drop(app.zugtyp_nachricht(ZugtypNachricht::Wählen(ZugtypArgument::Lego)));
+    assert_eq!(app.zugtyp_wechsel, Some(ZugtypArgument::Lego));
+    drop(app.zugtyp_nachricht(ZugtypNachricht::Abbrechen));
+    assert_eq!(app.zugtyp_wechsel, None);
+    assert_eq!(app.gleise.zugtyp().name, "Märklin");
+    assert!(!app.gleise.ist_leer());
+
+    drop(app.zugtyp_nachricht(ZugtypNachricht::Leeren(ZugtypArgument::Lego)));
+    assert_eq!(app.gleise.zugtyp().name, "Lego");
+    assert!(app.gleise.ist_leer());
+}
+
+#[test]
+fn zugtyp_wechsel_nur_nach_erfolgreichem_speichern() {
+    let mut app = anwendung();
+    gerade_hinzufügen(&mut app);
+    let verzeichnis = env::temp_dir();
+
+    drop(app.zugtyp_nachricht(ZugtypNachricht::SpeichernAbgebrochen(ZugtypArgument::Lego)));
+    assert_eq!(app.zugtyp_wechsel, Some(ZugtypArgument::Lego));
+    assert_eq!(app.gleise.zugtyp().name, "Märklin");
+    assert!(!app.gleise.ist_leer());
+    app.zugtyp_wechsel = None;
+
+    let ungültig = verzeichnis.to_str().expect("Pfad").to_owned();
+    drop(app.zugtyp_nachricht(ZugtypNachricht::Gespeichert(ZugtypArgument::Lego, ungültig)));
+    assert_eq!(app.gleise.zugtyp().name, "Märklin");
+    assert!(!app.gleise.ist_leer());
+    assert!(app.message_box.is_some());
+    assert_eq!(app.zugtyp_wechsel, Some(ZugtypArgument::Lego));
+
+    let datei = verzeichnis.join(format!("zugtyp_wechsel_{}.zug", process::id()));
+    let pfad = datei.to_str().expect("Pfad").to_owned();
+    drop(app.zugtyp_nachricht(ZugtypNachricht::Gespeichert(ZugtypArgument::Lego, pfad)));
+    assert_eq!(app.gleise.zugtyp().name, "Lego");
+    assert!(app.gleise.ist_leer());
+    assert_eq!(app.zugtyp_wechsel, None);
+    fs::remove_file(datei).expect("Datei gespeichert");
 }
