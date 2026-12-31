@@ -234,7 +234,7 @@ pub enum Befehl {
         name: GeschwindigkeitName,
         /// Zu reservierende Steuerung.
         serialisiert: GeschwindigkeitSerialisiert,
-        /// Initialstatus oder Reservierungsfehler.
+        /// Initial-Status oder Reservierungs-Fehler.
         antwort: Antwort<Result<Status, String>>,
     },
     /// Eine Geschwindigkeit entfernen.
@@ -252,7 +252,7 @@ pub enum Befehl {
         serialisiert: StreckenabschnittSerialisiert,
         /// Optionale Zuordnung zu einer Geschwindigkeitssteuerung.
         geschwindigkeit: Option<GeschwindigkeitName>,
-        /// Initialstatus oder Reservierungsfehler.
+        /// Initial-Status oder Reservierungs-Fehler.
         antwort: Antwort<Result<Status, String>>,
     },
     /// Einen Streckenabschnitt entfernen.
@@ -266,14 +266,14 @@ pub enum Befehl {
     GleisSteuerung {
         /// Gleis-Id und neue Steuerung beziehungsweise Anforderung zum Entfernen.
         gleis: AnyIdSteuerungSerialisiert,
-        /// Initialstatus, sofern eine Steuerung vorhanden ist, oder ein Fehler.
+        /// Initial-Status, sofern eine Steuerung vorhanden ist, oder ein Fehler.
         antwort: Antwort<Result<Option<Status>, String>>,
     },
     /// Ersetze sämtliche registrierten Steuerungen durch den geladenen Zustand.
     Laden {
         /// Hardware-Beschreibungen des bereits im GUI deserialisierten Zustands.
         daten: LadenDaten,
-        /// Initialstatus und Reservierungsfehler der geladenen Steuerungen.
+        /// Initial-Status und Reservierungs-Fehler der geladenen Steuerungen.
         antwort: Antwort<LadenErgebnis>,
     },
     /// Eine einzelne Id-basierte Aktion ausführen.
@@ -409,14 +409,14 @@ pub enum KontaktBefehl {
     },
 }
 
-/// Registry für Geräte-Sender. Die Einträge besitzen keine Gerätehandles.
+/// Registry für Geräte-Sender. Die Einträge besitzen keine Geräte-Handles.
 #[derive(Debug)]
 enum WeicheSender {
-    /// Sender für eine gerade Weiche.
+    /// Sender für eine gerade [`Weiche`].
     Gerade(Sender<WeicheBefehl<GeradeWeichenRichtung, GeradeWeiche>>),
-    /// Sender für eine Kurvenweiche.
+    /// Sender für eine [`KurvenWeiche`].
     Kurve(Sender<WeicheBefehl<KurvenWeichenRichtung, KurvenWeiche>>),
-    /// Sender für eine Dreiwegeweiche.
+    /// Sender für eine [`DreiwegeWeiche`].
     Dreiwege(Sender<WeicheBefehl<DreiwegeWeichenRichtung, DreiwegeWeiche>>),
 }
 
@@ -513,8 +513,9 @@ impl Modell {
     /// `gui_sender` sollte zu einem unbegrenzten Kanal gehören: Nachrichten werden
     /// nicht blockierend gesendet und bei einem vollen Kanal verworfen.
     ///
-    /// # Panics
-    /// Panikt, wenn der Modell-Thread nicht gestartet werden kann.
+    /// ## Panics
+    ///
+    /// Panics, wenn der Modell-Thread nicht gestartet werden kann.
     pub fn starten<Nachricht>(
         lager: Arc<RwLock<Lager>>,
         gui_sender: Sender<Nachricht>,
