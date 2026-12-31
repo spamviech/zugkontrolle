@@ -2,8 +2,6 @@
 
 use std::{iter::from_fn, time::Duration};
 
-use crate::*;
-
 use zugkontrolle_anschluss::{OutputSerialisiert, polarität::Polarität, trigger::Trigger};
 use zugkontrolle_gleis::{
     gerade::Gerade,
@@ -19,6 +17,7 @@ use zugkontrolle_typen::farbe::Farbe;
 
 use super::super::test::*;
 use super::*;
+use crate::*;
 use crate::{LadenDaten, LadenErgebnis};
 
 #[test]
@@ -136,6 +135,58 @@ fn geschwindigkeit_und_streckenabschnitt_hinzufügen_und_entfernen() {
         .expect("Geschwindigkeit entfernt");
     let _pin_wieder_frei =
         lager.write().reserviere_pin(7).expect("Streckenabschnitt-Pin freigegeben");
+}
+
+#[test]
+fn lebenszyklusbefehle_werden_in_reihenfolge_ausgeführt() {
+    let _sperre = sperre_pins();
+    let lager = Arc::new(RwLock::new(lager()));
+    let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
+    let modell = Modell::starten(Arc::clone(&lager), gui_sender);
+    let name = StreckenabschnittName("FIFO".to_owned());
+    let serialisiert = |pin| {
+        StreckenabschnittSerialisiert::neu_serialisiert(
+            Farbe::default(),
+            OutputSerialisiert::Pin { pin, polarität: Polarität::Normal },
+        )
+    };
+    let (erste, erste_antwort) = Antwort::neu();
+    let (zweite, zweite_antwort) = Antwort::neu();
+    let (entfernt, entfernen_antwort) = Antwort::neu();
+    let (letzte, letzte_antwort) = Antwort::neu();
+    for (pin, antwort) in [(7, erste_antwort), (8, zweite_antwort)] {
+        modell
+            .try_send(Befehl::StreckenabschnittHinzufügen {
+                name: name.clone(),
+                serialisiert: serialisiert(pin),
+                geschwindigkeit: None,
+                antwort,
+            })
+            .expect("Hinzufügen gesendet");
+    }
+    modell
+        .try_send(Befehl::StreckenabschnittEntfernen {
+            name: name.clone(),
+            antwort: entfernen_antwort,
+        })
+        .expect("Entfernen gesendet");
+    modell
+        .try_send(Befehl::StreckenabschnittHinzufügen {
+            name,
+            serialisiert: serialisiert(9),
+            geschwindigkeit: None,
+            antwort: letzte_antwort,
+        })
+        .expect("Erneutes Hinzufügen gesendet");
+    for empfänger in [erste, zweite, letzte] {
+        let _status =
+            smol::block_on(empfänger.recv()).expect("Antwort").expect("Reservierung erfolgreich");
+    }
+    smol::block_on(entfernt.recv()).expect("Antwort").expect("Entfernen erfolgreich");
+    let mut lager = lager.write();
+    let _pin_7 = lager.reserviere_pin(7).expect("Erster Pin freigegeben");
+    let _pin_8 = lager.reserviere_pin(8).expect("Zweiter Pin freigegeben");
+    let _ = lager.reserviere_pin(9).expect_err("Letzter Pin noch reserviert");
 }
 
 #[test]
@@ -362,7 +413,10 @@ fn warten_auf_kontakt_trigger() {
     let levels = from_fn(|| gui_empfänger.try_recv().ok())
         .filter_map(|ereignis| match ereignis {
             Ereignis::Status(Status::Kontakt { level, name: _ }) => Some(level),
-            Ereignis::Status(_) | Ereignis::AusführungBeendet { id: _, ergebnis: _ } => None,
+            Ereignis::Status(_)
+            | Ereignis::Geändert(_)
+            | Ereignis::Fehler { titel: _, nachricht: _ }
+            | Ereignis::AusführungBeendet { id: _, ergebnis: _ } => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(levels, [Level::Low, Level::High]);

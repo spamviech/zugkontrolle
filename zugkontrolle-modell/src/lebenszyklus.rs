@@ -4,6 +4,7 @@ use std::{fmt::Write as _, mem};
 
 use smol::future::race;
 use zugkontrolle_anschluss::OutputAnschluss;
+use zugkontrolle_gleis::steuerung::kontakt::MitKontakt as _;
 use zugkontrolle_typen::nachschlagen::Nachschlagen;
 
 use super::aktionen::{aktion_ausführen, plan_ausführen};
@@ -14,14 +15,13 @@ use super::{
     AusführungsFehler, AusführungsId, Befehl, Debug, Einstellungen, Ereignis, Ergebnis, Fließend,
     Future, GeschwindigkeitBefehl, GeschwindigkeitName, GeschwindigkeitSerialisiert, HashMap,
     Kontakt, KontaktBefehl, KontaktSerialisiert, LadenDaten, LadenErgebnis, LadenFehlschlag,
-    LadenSteuerung, Lager, Level, LocalExecutor, MitRichtung, PlanMitIds, Rc, Registry,
+    LadenSteuerung, Lager, Level, LocalExecutor, MitRichtung, Pin, PlanMitIds, Rc, Registry,
     RegistryHandle, RegistryRequest, Reserviere, RwLock, Sender, Serialisiere, Status,
     StreckenabschnittBefehl, StreckenabschnittName, StreckenabschnittSerialisiert, Weiche,
     WeicheBefehl, WeicheSender, WeicheSerialisiert, WeichenStatusRichtung, WeichenSteuerung,
     channel, starte_geschwindigkeit_task, starte_kontakt_task, starte_streckenabschnitt_task,
     starte_weiche_task,
 };
-use zugkontrolle_gleis::steuerung::kontakt::MitKontakt as _;
 
 #[cfg(test)]
 mod test;
@@ -617,7 +617,15 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
 
 /// Aktualisiere eine Weiche und verwalte ihren typisierten Sender in der Registry.
 macro_rules! weiche_steuerung_verarbeiten {
-    ($id:expr, $serialisiert:expr, $typ:ident, $registry:ident, $lager:ident, $executor:ident, $gui_sender:ident) => {{
+    (
+        $id:expr,
+        $serialisiert:expr,
+        $typ:ident,
+        $registry:ident,
+        $lager:ident,
+        $executor:ident,
+        $gui_sender:ident
+    ) => {{
         let gleis_id = AnyId::from($id);
         let alt = match $registry
             .with({
@@ -818,6 +826,22 @@ fn ausführung_abbrechen<Nachricht: From<Ereignis>>(
     }
 }
 
+/// Eine asynchrone Lebenszyklusänderung für die serielle Verarbeitung.
+type LebenszyklusÄnderung = Pin<Box<dyn Future<Output = ()>>>;
+
+/// Starte die FIFO-Verarbeitung von Lebenszyklusbefehlen.
+fn starte_änderungs_task(executor: &LocalExecutor<'_>) -> Sender<LebenszyklusÄnderung> {
+    let (sender, empfänger) = channel::unbounded::<LebenszyklusÄnderung>();
+    executor
+        .spawn(async move {
+            while let Ok(änderung) = empfänger.recv().await {
+                änderung.await;
+            }
+        })
+        .detach();
+    sender
+}
+
 /// Verarbeite Modellbefehle, Registry-Anfragen und abgeschlossene Ausführungen.
 pub(super) async fn modell_schleife<Nachricht>(
     receiver: channel::Receiver<Befehl>,
@@ -832,6 +856,7 @@ pub(super) async fn modell_schleife<Nachricht>(
     let (registry_sender, registry_receiver) = channel::unbounded();
     let registry_handle = RegistryHandle(registry_sender);
     let (fertig_sender, fertig_empfänger) = channel::unbounded::<AusführungsId>();
+    let änderung_sender = starte_änderungs_task(&executor);
     let executor_spawn = executor;
     while let Some(befehl) = nächsten_befehl_empfangen(
         &receiver,
@@ -844,65 +869,63 @@ pub(super) async fn modell_schleife<Nachricht>(
     {
         match befehl {
             Befehl::GeschwindigkeitHinzufügen { name, serialisiert, antwort } => {
-                executor_spawn
-                    .spawn(geschwindigkeit_hinzufügen(
-                        name,
-                        serialisiert,
-                        antwort,
-                        registry_handle.clone(),
-                        Arc::clone(&lager),
-                        Rc::clone(&executor_spawn),
-                        gui_sender.clone(),
-                    ))
-                    .detach();
+                let änderung = geschwindigkeit_hinzufügen(
+                    name,
+                    serialisiert,
+                    antwort,
+                    registry_handle.clone(),
+                    Arc::clone(&lager),
+                    Rc::clone(&executor_spawn),
+                    gui_sender.clone(),
+                );
+                let _ = änderung_sender.try_send(Box::pin(änderung));
             },
-            Befehl::GeschwindigkeitEntfernen { name, antwort } => executor_spawn
-                .spawn(geschwindigkeit_entfernen(registry_handle.clone(), name, antwort))
-                .detach(),
+            Befehl::GeschwindigkeitEntfernen { name, antwort } => {
+                let änderung = geschwindigkeit_entfernen(registry_handle.clone(), name, antwort);
+                let _ = änderung_sender.try_send(Box::pin(änderung));
+            },
             Befehl::StreckenabschnittHinzufügen {
                 name,
                 serialisiert,
                 geschwindigkeit: _,
                 antwort,
             } => {
-                executor_spawn
-                    .spawn(streckenabschnitt_hinzufügen(
-                        name,
-                        serialisiert,
-                        antwort,
-                        registry_handle.clone(),
-                        Arc::clone(&lager),
-                        Rc::clone(&executor_spawn),
-                        gui_sender.clone(),
-                    ))
-                    .detach();
+                let änderung = streckenabschnitt_hinzufügen(
+                    name,
+                    serialisiert,
+                    antwort,
+                    registry_handle.clone(),
+                    Arc::clone(&lager),
+                    Rc::clone(&executor_spawn),
+                    gui_sender.clone(),
+                );
+                let _ = änderung_sender.try_send(Box::pin(änderung));
             },
-            Befehl::StreckenabschnittEntfernen { name, antwort } => executor_spawn
-                .spawn(streckenabschnitt_entfernen(registry_handle.clone(), name, antwort))
-                .detach(),
+            Befehl::StreckenabschnittEntfernen { name, antwort } => {
+                let änderung = streckenabschnitt_entfernen(registry_handle.clone(), name, antwort);
+                let _ = änderung_sender.try_send(Box::pin(änderung));
+            },
             Befehl::GleisSteuerung { gleis, antwort } => {
-                executor_spawn
-                    .spawn(gleis_steuerung_verarbeiten(
-                        gleis,
-                        antwort,
-                        registry_handle.clone(),
-                        Arc::clone(&lager),
-                        Rc::clone(&executor_spawn),
-                        gui_sender.clone(),
-                    ))
-                    .detach();
+                let änderung = gleis_steuerung_verarbeiten(
+                    gleis,
+                    antwort,
+                    registry_handle.clone(),
+                    Arc::clone(&lager),
+                    Rc::clone(&executor_spawn),
+                    gui_sender.clone(),
+                );
+                let _ = änderung_sender.try_send(Box::pin(änderung));
             },
             Befehl::Laden { daten, antwort } => {
-                executor_spawn
-                    .spawn(laden(
-                        daten,
-                        antwort,
-                        registry_handle.clone(),
-                        Arc::clone(&lager),
-                        Rc::clone(&executor_spawn),
-                        gui_sender.clone(),
-                    ))
-                    .detach();
+                let änderung = laden(
+                    daten,
+                    antwort,
+                    registry_handle.clone(),
+                    Arc::clone(&lager),
+                    Rc::clone(&executor_spawn),
+                    gui_sender.clone(),
+                );
+                let _ = änderung_sender.try_send(Box::pin(änderung));
             },
             Befehl::Abbrechen(id) => ausführung_abbrechen(id, &mut tasks, &gui_sender),
             Befehl::AktionAusführen { id, aktion, einstellungen } => starte_ausführung(

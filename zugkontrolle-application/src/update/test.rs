@@ -44,6 +44,34 @@ fn anwendung() -> Zugkontrolle {
 }
 
 #[test]
+fn modellereignisse_übernehmen_änderung_und_zeigen_fehler() {
+    use zugkontrolle_modell::{Ereignis, zustand::Änderung};
+
+    let mut app = anwendung();
+    let name = geschwindigkeit::Name("Fahrt".to_owned());
+    let serialisiert = GeschwindigkeitSerialisiert {
+        leiter: LeiterSerialisiert::Mittelleiter(MittelleiterSerialisiert::default()),
+    };
+    let status = GeschwindigkeitStatus::neu(serialisiert.clone(), 42, None);
+    drop(app.update(Nachricht::Modell(Ereignis::Geändert(
+        Änderung::GeschwindigkeitHinzugefügt { name: name.clone(), status },
+    ))));
+    let kopie = app.gleise.geschwindigkeit(&name).expect("Geschwindigkeit übernommen");
+    assert_eq!(kopie.serialisiert, serialisiert);
+    assert_eq!(kopie.wert, 42);
+
+    drop(app.update(Nachricht::Modell(Ereignis::Fehler {
+        titel: "Reservierung".to_owned(),
+        nachricht: "Pin belegt".to_owned(),
+    })));
+    assert_eq!(
+        app.message_box,
+        Some(MessageBox { titel: "Reservierung".to_owned(), nachricht: "Pin belegt".to_owned() })
+    );
+    assert_eq!(app.gleise.geschwindigkeit(&name).expect("Kopie unverändert").wert, 42);
+}
+
+#[test]
 fn fehlgeschlagener_streckenabschnitt_verändert_die_gui_nicht() {
     let mut app = anwendung();
     let name = streckenabschnitt::Name("Abschnitt".to_owned());

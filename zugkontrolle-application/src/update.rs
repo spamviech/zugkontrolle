@@ -43,6 +43,23 @@ impl Nachricht {
 }
 
 impl Zugkontrolle {
+    /// Verarbeite ein Ereignis des Modell-Threads.
+    pub(crate) fn modell_ereignis(&mut self, ereignis: zugkontrolle_modell::Ereignis) {
+        match ereignis {
+            zugkontrolle_modell::Ereignis::Fehler { titel, nachricht } => {
+                self.aktualisiere_message_box(Some(MessageBox { titel, nachricht }));
+            },
+            ereignis @ (zugkontrolle_modell::Ereignis::Geändert(_)
+            | zugkontrolle_modell::Ereignis::Status(_)
+            | zugkontrolle_modell::Ereignis::AusführungBeendet {
+                id: _,
+                ergebnis: _,
+            }) => {
+                self.gleise.modell_ereignis(&ereignis);
+            },
+        }
+    }
+
     /// Aktualisiere die angezeigte [`MessageBox`].
     ///
     /// Normalerweise für eine Fehlermeldung verwendet.

@@ -57,6 +57,7 @@ use crate::{
         starte_weiche_task,
     },
     lebenszyklus::modell_schleife,
+    zustand::Änderung,
 };
 
 pub mod aktionen;
@@ -174,6 +175,15 @@ pub enum Status {
 /// Vom Modell an die GUI gesendetes Ereignis.
 #[derive(Debug, Clone)]
 pub enum Ereignis {
+    /// Eine Änderung am Anlagenzustand wurde im Modell angewendet.
+    Geändert(Änderung),
+    /// Eine angeforderte Änderung konnte nicht ausgeführt werden.
+    Fehler {
+        /// Titel für die Fehlermeldung.
+        titel: String,
+        /// Beschreibung des Fehlers.
+        nachricht: String,
+    },
     /// Eine Gerätestatus-Kopie hat sich geändert.
     Status(Status),
     /// Eine laufende Aktion oder ein laufender Plan ist beendet.

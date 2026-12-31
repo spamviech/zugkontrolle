@@ -5,7 +5,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::*;
 use nonempty::NonEmpty;
 use zugkontrolle_gleis::{
     steuerung::geschwindigkeit::{Leiter, Mittelleiter, Zweileiter},
@@ -15,6 +14,7 @@ use zugkontrolle_typen::farbe::Farbe;
 
 use super::super::test::{einstellungen, lager, output, sperre_pins};
 use super::*;
+use crate::*;
 
 #[test]
 fn umdrehen_mittelleiter_reihenfolge_und_status() {
@@ -82,7 +82,10 @@ fn umdrehen_mittelleiter_reihenfolge_und_status() {
             Ereignis::Status(Status::Geschwindigkeit { wert, name: _, fahrtrichtung: _ }) => {
                 Some(wert)
             },
-            Ereignis::Status(_) | Ereignis::AusführungBeendet { id: _, ergebnis: _ } => None,
+            Ereignis::Status(_)
+            | Ereignis::Geändert(_)
+            | Ereignis::Fehler { titel: _, nachricht: _ }
+            | Ereignis::AusführungBeendet { id: _, ergebnis: _ } => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(werte, [5, 0, 0, 0]);
@@ -157,7 +160,10 @@ fn gerät_fifo_queue() {
             Ereignis::Status(Status::Geschwindigkeit { wert, name: _, fahrtrichtung: _ }) => {
                 Some(wert)
             },
-            Ereignis::Status(_) | Ereignis::AusführungBeendet { id: _, ergebnis: _ } => None,
+            Ereignis::Status(_)
+            | Ereignis::Geändert(_)
+            | Ereignis::Fehler { titel: _, nachricht: _ }
+            | Ereignis::AusführungBeendet { id: _, ergebnis: _ } => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(werte, [2, 3]);

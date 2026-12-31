@@ -448,7 +448,9 @@ impl Anlage {
                     self.status_kontakt(name, *level);
                 },
             },
-            Ereignis::AusführungBeendet { id: _, ergebnis: _ } => {},
+            Ereignis::Geändert(_)
+            | Ereignis::Fehler { titel: _, nachricht: _ }
+            | Ereignis::AusführungBeendet { id: _, ergebnis: _ } => {},
         }
     }
 

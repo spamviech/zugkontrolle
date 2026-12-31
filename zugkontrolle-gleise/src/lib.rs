@@ -142,7 +142,15 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     pub fn modell_ereignis(&mut self, ereignis: &Ereignis) {
         match ereignis {
             Ereignis::Status(_) => self.zustand.modell_status(ereignis),
-            Ereignis::AusführungBeendet { id: _, ergebnis: _ } => {},
+            Ereignis::Geändert(änderung) => {
+                if let Err(fehler) = self.zustand.anwenden(änderung.clone()) {
+                    log::error!(
+                        "Modelländerung konnte nicht auf die GUI-Kopie angewendet werden: {fehler}"
+                    );
+                }
+            },
+            Ereignis::Fehler { titel: _, nachricht: _ }
+            | Ereignis::AusführungBeendet { id: _, ergebnis: _ } => {},
         }
         self.erzwinge_neuzeichnen();
     }

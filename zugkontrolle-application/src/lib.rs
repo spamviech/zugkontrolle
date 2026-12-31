@@ -77,7 +77,8 @@ pub struct Zugkontrolle {
     auswahl_zustand: Option<AuswahlZustand>,
     /// Der aktuelle Zustand des [`Mitteilungs-Widgets`](MessageBox).
     message_box: Option<MessageBox>,
-    /// Gewünschter Zugtyp, solange das Entfernen des aktuellen Zustands noch bestätigt werden muss.
+    /// Gewünschter Zugtyp, solange das Entfernen des aktuellen Zustands noch bestätigt werden
+    /// muss.
     zugtyp_wechsel: Option<ZugtypArgument>,
     /// Empfänger für asynchrone [Nachrichten](Nachricht), die über einen [`Kanal`](channel)
     /// gesendet werden.
@@ -320,7 +321,7 @@ impl Zugkontrolle {
             Nachricht::GleiseZustandAktualisieren(nachricht) => {
                 self.gleise_zustand_aktualisieren(nachricht);
             },
-            Nachricht::Modell(ereignis) => self.gleise.modell_ereignis(&ereignis),
+            Nachricht::Modell(ereignis) => self.modell_ereignis(ereignis),
             Nachricht::Thema(thema) => self.setze_thema(thema),
             Nachricht::AuswahlFenster(auswahl_zustand) => {
                 self.aktualisiere_auswahlzustand(auswahl_zustand);

@@ -167,9 +167,10 @@ mit `Befehl::Laden`.
 **Tasks**:
 - [x] `zustand.rs`: `Änderung` (hinzufügen/entfernen beider Arten inkl. Zuordnung) und
   `Anlage::anwenden`
-- [ ] `lib.rs`: `Ereignis::Geändert(Änderung)` und `Ereignis::Fehler { titel, nachricht }`
-- [ ] `lebenszyklus.rs`: serieller Änderungs-Task; Status der Geräte-Tasks erst in die `Anlage`
+- [x] `lib.rs`: `Ereignis::Geändert(Änderung)` und `Ereignis::Fehler { titel, nachricht }`
+- [-] `lebenszyklus.rs`: serieller Änderungs-Task; Status der Geräte-Tasks erst in die `Anlage`
   übernehmen, dann weiterleiten
+  - [x] Lebenszyklusbefehle FIFO in eigenem Task ausführen
 - [ ] `lebenszyklus.rs`: Zuordnung speichern; Entfernen löst Zuordnungen und Gleis-Verweise
 - [ ] `application/src/update.rs`: `*_hinzufügen`/`*_entfernen` senden nur noch Befehle; die
   `…Abgeschlossen`-Nachrichten entfallen
