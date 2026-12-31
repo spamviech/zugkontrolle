@@ -5,16 +5,13 @@ use zugkontrolle_gleis::{
     id::{AnyDefinitionIdSteuerung, AnyId, AnyIdSteuerung, AnyIdSteuerungSerialisiert},
     steuerung::{aktualisieren::Aktualisieren, streckenabschnitt},
 };
-use zugkontrolle_modell::zustand::AnyGleis;
+use zugkontrolle_modell::zustand::{
+    AnyGleis, BewegenFehler, EntfernenFehler, GleisNichtGefunden, HinzufügenFehler,
+    SetzteStreckenabschnittFehler,
+};
 use zugkontrolle_typen::{canvas::Position, klick_quelle::KlickQuelle, vektor::Vektor};
 
-use crate::{
-    Gehalten, Gleise, ModusDaten,
-    daten::{
-        BewegenFehler, EntfernenFehler, GleisNichtGefunden, HinzufügenFehler,
-        SetzteStreckenabschnittFehler,
-    },
-};
+use crate::{Gehalten, Gleise, ModusDaten};
 
 impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     /// Füge ein neues Gleis an der [Position] mit dem gewählten

@@ -23,7 +23,10 @@ use zugkontrolle_gleis::{
     },
     zugtyp::Zugtyp,
 };
-use zugkontrolle_modell::{Ereignis, LadenDaten};
+use zugkontrolle_modell::{
+    Ereignis, LadenDaten,
+    zustand::{Anlage, GeschwindigkeitEntferntFehler, StreckenabschnittEntferntFehler},
+};
 use zugkontrolle_typen::{
     canvas::{Cache, Position},
     klick_quelle::KlickQuelle,
@@ -34,7 +37,6 @@ use zugkontrolle_typen::{
 };
 
 use crate::{
-    daten::{GeschwindigkeitEntferntFehler, StreckenabschnittEntferntFehler, Zustand},
     nachricht::{Gehalten, Nachricht},
     util::berechne_canvas_position,
 };
@@ -93,7 +95,7 @@ pub struct Gleise<AktualisierenNachricht> {
     /// Wie groß werden die Gleise angezeigt.
     skalieren: Skalar,
     /// Alle Gleise, Streckenabschnitte, Geschwindigkeiten, Pläne, sowie der verwendete Zugtyp.
-    zustand: Zustand,
+    zustand: Anlage,
     /// Die letzte bekannte Position des Mauszeigers.
     letzte_maus_position: Vektor,
     /// Die letzte bekannte Größe des Canvas.
@@ -122,7 +124,7 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
             canvas: Cache::neu(),
             pivot,
             skalieren,
-            zustand: Zustand::neu(zugtyp),
+            zustand: Anlage::neu(zugtyp),
             letzte_maus_position: Vektor::null_vektor(),
             letzte_canvas_größe: Vektor::null_vektor(),
             modus: ModusDaten::neu(modus),
@@ -397,7 +399,7 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
     /// Dabei werden alle Gleise, Geschwindigkeiten, Streckenabschnitte und Pläne entfernt.
     /// Die Hardware des Modell-Threads muss separat freigegeben werden.
     pub fn setze_zugtyp(&mut self, zugtyp: Zugtyp) {
-        self.zustand = Zustand::neu(zugtyp);
+        self.zustand = Anlage::neu(zugtyp);
         self.moduswechsel(self.modus());
         self.erzwinge_neuzeichnen();
     }

@@ -29,11 +29,9 @@ use zugkontrolle_typen::{
     winkel::{self, Winkel},
 };
 
-use crate::{
-    daten::{GleiseDaten, StreckenabschnittMap, Zustand},
-    draw::bewege_an_position,
-    knopf,
-};
+use zugkontrolle_modell::zustand::{Anlage, GleiseDaten, StreckenabschnittMap};
+
+use crate::{draw::bewege_an_position, knopf};
 
 /// Färbe den Hintergrund eines Gleises.
 fn fülle_gleis<T>(
@@ -265,7 +263,60 @@ fn schreibe_gleis_beschreibung_name<T, Thema>(
     }
 }
 
-impl GleiseDaten {
+/// Lokales Zeichnen-Erweiterungstrait für Modell-Gleisdaten.
+trait ZeichneGleiseDaten {
+    /// Färbe alle Gleishintergründe.
+    fn färbe_alle_hintergründe(
+        &self,
+        frame: &mut Frame<'_>,
+        zugtyp: &Zugtyp,
+        streckenabschnitte: &StreckenabschnittMap,
+        transparent_hintergrund: impl Fn(AnyId, Fließend) -> Transparenz,
+    );
+    /// Zeichne alle Gleiskonturen.
+    fn zeichne_alle_konturen(
+        &self,
+        frame: &mut Frame<'_>,
+        zugtyp: &Zugtyp,
+        ist_gehalten: impl Fn(AnyId) -> bool,
+        farbe: Farbe,
+    );
+    /// Zeichne alle Gleisverbindungen.
+    fn zeichne_alle_verbindungen(
+        &self,
+        frame: &mut Frame<'_>,
+        zugtyp: &Zugtyp,
+        ist_gehalten: impl Fn(AnyId) -> bool,
+    );
+    /// Schreibe alle Gleisnamen und -beschreibungen.
+    fn schreibe_alle_namen_und_beschreibungen<Thema: knopf::Catalog>(
+        &self,
+        frame: &mut Frame<'_>,
+        zugtyp: &Zugtyp,
+        ist_gehalten: impl Fn(AnyId) -> bool,
+        farbe: Farbe,
+        skalieren: Skalar,
+        thema: &Thema,
+    );
+    /// Zeichne sämtliche Gleise in einem Frame.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Alle Argumente werden für die Darstellung benötigt."
+    )]
+    fn darstellen_aller_gleise<Thema: knopf::Catalog>(
+        &self,
+        frame: &mut Frame<'_>,
+        zugtyp: &Zugtyp,
+        streckenabschnitte: &StreckenabschnittMap,
+        transparent_hintergrund: impl Fn(AnyId, Fließend) -> Transparenz,
+        ist_gehalten: impl Fn(AnyId) -> bool,
+        farbe: Farbe,
+        skalieren: Skalar,
+        thema: &Thema,
+    );
+}
+
+impl ZeichneGleiseDaten for GleiseDaten {
     /// Füge die gefärbten Hintergründe aller Gleise dem Frame hinzu.
     fn färbe_alle_hintergründe(
         &self,
@@ -480,7 +531,6 @@ impl GleiseDaten {
         }
     }
 
-    #[expect(clippy::too_many_arguments, reason = "Alle Argumente benötigt")]
     /// Füge die Darstellung aller Gleise dem Frame hinzu.
     fn darstellen_aller_gleise<Thema: knopf::Catalog>(
         &self,
@@ -521,7 +571,7 @@ pub(crate) trait ZeichneZustand {
     );
 }
 
-impl ZeichneZustand for Zustand {
+impl ZeichneZustand for Anlage {
     fn darstellen_aller_gleise<Thema: knopf::Catalog>(
         &self,
         frame: &mut Frame<'_>,
@@ -531,10 +581,10 @@ impl ZeichneZustand for Zustand {
         skalieren: Skalar,
         thema: &Thema,
     ) {
-        self.gleise.darstellen_aller_gleise(
+        self.gleise().darstellen_aller_gleise(
             frame,
-            &self.zugtyp,
-            &self.streckenabschnitte,
+            self.zugtyp(),
+            self.streckenabschnitt_status_map(),
             transparent_hintergrund,
             ist_gehalten,
             farbe,

@@ -24,12 +24,12 @@ use zugkontrolle_gleis::{
     },
     weiche,
 };
+use zugkontrolle_modell::zustand::{Anlage, BewegenFehler, EntfernenFehler, GleisAnPosition};
 use zugkontrolle_typen::{canvas::Position, skalar::Skalar, vektor::Vektor, winkel::Winkel};
 use zugkontrolle_util::event_status::EventStatus;
 
 use crate::{
     Gleise, KlickQuelle, ModusDaten,
-    daten::{BewegenFehler, EntfernenFehler, GleisAnPosition, Zustand},
     nachricht::{Gehalten, Nachricht, ZustandAktualisieren, ZustandAktualisierenEnum},
     util::berechne_canvas_position,
 };
@@ -152,7 +152,7 @@ fn aktion_gleis_an_position(
     bounds: Rectangle,
     cursor_or_finger: Either<Cursor, (Finger, Point)>,
     modus: &ModusDaten,
-    zustand: &Zustand,
+    zustand: &Anlage,
     pivot: &Position,
     skalieren: Skalar,
 ) -> (EventStatus, Vec<Nachricht>) {

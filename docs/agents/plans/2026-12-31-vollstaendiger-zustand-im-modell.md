@@ -110,7 +110,7 @@ Reiner Umbau ohne Verhaltensänderung.
 
 **Tasks**:
 - [x] `zugkontrolle-modell/Cargo.toml`: benötigte Abhängigkeiten ergänzen
-- [-] `zugkontrolle-modell/src/zustand.rs`: `Zustand` (als `Anlage`), `Gleis`, `GleiseDaten`,
+- [x] `zugkontrolle-modell/src/zustand.rs`: `Zustand` (als `Anlage`), `Gleis`, `GleiseDaten`,
   Geometrie und Fehlertypen aus `daten.rs` verschieben
   - [x] RStern und Einrastgeometrie ins Modell verschieben
   - [x] Gleis-Datentyp und serialisierte Darstellung ins Modell verschieben
@@ -134,23 +134,24 @@ Reiner Umbau ohne Verhaltensänderung.
   - [x] v2-Gesamtzustand, Zugtyp-Erkennung und v2-zu-v3-Migration ins Modell verschieben
   - [x] Format-Erkennung, Migration und Fixtures ins Modell verschieben
   - [x] Übergangsweise öffentliche interne Migrations-APIs einschränken
-- [-] `de_serialisieren.rs`: `speichern`/`laden` als Methoden von `Anlage` ohne `Gleise` und
+- [x] `de_serialisieren.rs`: `speichern`/`laden` als Methoden von `Anlage` ohne `Gleise` und
   GUI-Sender; `Gleise` delegiert
   - [x] Ungenutzten GUI-Sender aus den Lade-Hilfsfunktionen entfernen
   - [x] Format-Erkennung und Migration vom GUI-Ladepfad trennen
   - [x] Zugtyp-Rekonstruktion und Definitions-ID-Zuordnung ins Modell verschieben
   - [x] Ladefehler und Referenzfehler ins Modell verschieben
   - [x] Gleis-ID-Zuordnung und Planübersetzung ins Modell verschieben
-- [-] `zugkontrolle-gleise/src/zeichnen.rs`: Zeichen-Funktionen als freie Funktionen bzw.
+  - [x] Laufzeit-Reservierung und `Anlage::speichern`/`Anlage::laden` ins Modell verschieben
+- [x] `zugkontrolle-gleise/src/zeichnen.rs`: Zeichen-Funktionen als freie Funktionen bzw.
   Extension-Trait; dafür nur die nötigen lesenden Zugriffe in `Anlage` öffentlich machen
   - [x] Zeichenlogik zunächst innerhalb des Gleise-Crates vom Zustand trennen
   - [x] Zeichenmethode für den Zustand als lokalen Extension-Trait bereitstellen
 - [x] `AGENTS.md`: Repository-Aufbau und Pfad der Serialisierung anpassen
 
 **Automated Verification**:
-- [ ] Alle verschobenen Serialisierungs- und Zustandstests laufen unverändert
+- [x] Alle verschobenen Serialisierungs- und Zustandstests laufen unverändert
 - [x] Neuer Test: alle `.zug`-Fixtures in `zugkontrolle-modell/src/zustand/test-data/` lassen sich deserialisieren
-- [ ] `cargo fmt --all -- --check`, `cargo test --workspace --no-fail-fast --all-targets`,
+- [x] `cargo fmt --all -- --check`, `cargo test --workspace --no-fail-fast --all-targets`,
   `cargo clippy --workspace --all-targets -- --deny warnings`
 
 ---
@@ -164,7 +165,7 @@ nur noch über Deltas. Übergangsweise liest die GUI weiterhin die Datei und üb
 mit `Befehl::Laden`.
 
 **Tasks**:
-- [ ] `zustand.rs`: `Änderung` (hinzufügen/entfernen beider Arten inkl. Zuordnung) und
+- [x] `zustand.rs`: `Änderung` (hinzufügen/entfernen beider Arten inkl. Zuordnung) und
   `Anlage::anwenden`
 - [ ] `lib.rs`: `Ereignis::Geändert(Änderung)` und `Ereignis::Fehler { titel, nachricht }`
 - [ ] `lebenszyklus.rs`: serieller Änderungs-Task; Status der Geräte-Tasks erst in die `Anlage`
@@ -178,6 +179,7 @@ mit `Befehl::Laden`.
 
 **Automated Verification**:
 - [ ] `änderung_nur_nach_erfolgreicher_reservierung` (Modell)
+- [x] Unbekannte Anlagenänderungen werden als Fehler gemeldet (Modell)
 - [ ] `entfernen_löst_zuordnungen` (Modell)
 - [ ] `befehle_werden_in_reihenfolge_ausgeführt` (Modell)
 - [ ] `kopie_entspricht_modell_nach_deltas` (Unit)

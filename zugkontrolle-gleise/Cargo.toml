@@ -27,9 +27,7 @@ iced.workspace = true
 kommandozeilen_argumente.workspace = true
 log.workspace = true
 nonempty.workspace = true
-rstar.workspace = true
 smol.workspace = true
-thiserror.workspace = true
 
 [lints]
 workspace = true
