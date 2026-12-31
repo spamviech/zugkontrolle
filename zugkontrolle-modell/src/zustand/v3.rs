@@ -1,9 +1,11 @@
 //! Serialisierte Strukturen von Version 3.
 
 pub mod gerade;
+pub mod konvertieren;
 pub mod kreuzung;
 pub mod kurve;
 pub mod weiche;
+pub mod zugtyp;
 
 #[cfg(test)]
 mod test {

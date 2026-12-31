@@ -8,11 +8,11 @@ Zugkontrolle ist eine Rust-/Iced-Anwendung zur Steuerung einer Modelleisenbahn �
 
 - `src/main.rs`: Einstiegspunkt und Initialisierung der Anwendung.
 - `zugkontrolle-application`: Anwendung, Nachrichten, Update-/View-Logik und Empfänger.
-- `zugkontrolle-gleise`: Daten des Gleisnetzes, Serialisierung und UI-Integration.
+- `zugkontrolle-gleise`: GUI-Zustand des Gleisnetzes, Übergangs-Ladepfad und UI-Integration.
 - `zugkontrolle-gleis`: Gleisgeometrie, Zugtypen und Steuerungsmodelle.
 - `zugkontrolle-anschluss`: GPIO, I²C, PCF8574, Pins und Raspberry-Pi-Abbildung.
 - `zugkontrolle-widget`: Wiederverwendbare Iced-Widgets und Styles.
-- `zugkontrolle-modell`: Geräte, Aktionen und Lebenszyklus.
+- `zugkontrolle-modell`: Geräte, Aktionen, Lebenszyklus und versionierte Anlagenformate.
 - `zugkontrolle-argumente`: Kommandozeilenargumente.
 - `zugkontrolle-typen`: Maße, Vektoren, Winkel, Farben und geometrische Typen.
 - `zugkontrolle-util`, `zugkontrolle-macros`, `zugkontrolle-id`, `zugkontrolle-lizenzen*`, `zugkontrolle-test-util`: Unterstützende, generierende bzw. Test-Crates.
@@ -43,7 +43,8 @@ Zugkontrolle ist eine Rust-/Iced-Anwendung zur Steuerung einer Modelleisenbahn �
 
 ## Serialisierung und Zustände
 
-- Änderungen an Dateien unter `zugkontrolle-gleise/src/daten/` können Ladepfade für ältere `.zug`-Versionen betreffen.
+- Änderungen an `zugkontrolle-modell/src/zustand/` oder am Übergangs-Ladepfad `zugkontrolle-gleise/src/daten/de_serialisieren.rs` können Ladepfade für ältere `.zug`-Versionen betreffen.
+- Die `.zug`-Testdateien für die unterstützten Formate liegen in `zugkontrolle-modell/src/zustand/test-data/`.
 - Rückwärtskompatibilität beachten: bestehende Versionen `v2`, `v3`, `v4` und `v6` nicht still verändern.
 - Neue Serialisierungsfelder standardmäßig kompatibel modellieren und dazu Migrations-/Testszenarien ergänzen.
 

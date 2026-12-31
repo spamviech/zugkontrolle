@@ -4407,7 +4407,6 @@ dependencies = [
 name = "zugkontrolle-gleise"
 version = "3.0.0"
 dependencies = [
- "associated_list",
  "bincode-next",
  "either",
  "enum-iterator",
@@ -4416,7 +4415,6 @@ dependencies = [
  "log",
  "nonempty",
  "rstar",
- "serde",
  "smol",
  "thiserror 2.0.21",
  "zugkontrolle-anschluss",

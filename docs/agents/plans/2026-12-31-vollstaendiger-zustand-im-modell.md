@@ -125,6 +125,15 @@ Reiner Umbau ohne Verhaltensänderung.
   - [x] v2-Anschlussbeschreibungen und Konvertierungen ins Modell verschieben
   - [x] v2-Gleis- und Streckenabschnittsdefinitionen ins Modell verschieben
   - [x] v2-Geschwindigkeitsdaten ins Modell verschieben
+  - [x] Serialisierte v4-Gleissammlung ins Modell verschieben
+  - [x] v4-Pläne und Referenzübersetzung ins Modell verschieben
+  - [x] Serialisierte v3- und v4-Zugtypen samt Konvertierungen ins Modell verschieben
+  - [x] Serialisierten v4-Gesamtzustand ins Modell verschieben
+  - [x] Serialisierten v3-Gesamtzustand und v3-zu-v4-Migration ins Modell verschieben
+  - [x] Serialisierte v6-Typen und v4-zu-v6-Migration ins Modell verschieben
+  - [x] v2-Gesamtzustand, Zugtyp-Erkennung und v2-zu-v3-Migration ins Modell verschieben
+  - [x] Format-Erkennung, Migration und Fixtures ins Modell verschieben
+  - [x] Übergangsweise öffentliche interne Migrations-APIs einschränken
 - [-] `de_serialisieren.rs`: `speichern`/`laden` als Methoden von `Anlage` ohne `Gleise` und
   GUI-Sender; `Gleise` delegiert
   - [x] Ungenutzten GUI-Sender aus den Lade-Hilfsfunktionen entfernen
@@ -133,11 +142,11 @@ Reiner Umbau ohne Verhaltensänderung.
   Extension-Trait; dafür nur die nötigen lesenden Zugriffe in `Anlage` öffentlich machen
   - [x] Zeichenlogik zunächst innerhalb des Gleise-Crates vom Zustand trennen
   - [x] Zeichenmethode für den Zustand als lokalen Extension-Trait bereitstellen
-- [ ] `AGENTS.md`: Repository-Aufbau und Pfad der Serialisierung anpassen
+- [x] `AGENTS.md`: Repository-Aufbau und Pfad der Serialisierung anpassen
 
 **Automated Verification**:
 - [ ] Alle verschobenen Serialisierungs- und Zustandstests laufen unverändert
-- [x] Neuer Test: alle `.zug`-Fixtures in `zugkontrolle-gleise/src/daten/test-data/` lassen sich deserialisieren
+- [x] Neuer Test: alle `.zug`-Fixtures in `zugkontrolle-modell/src/zustand/test-data/` lassen sich deserialisieren
 - [ ] `cargo fmt --all -- --check`, `cargo test --workspace --no-fail-fast --all-targets`,
   `cargo clippy --workspace --all-targets -- --deny warnings`
 

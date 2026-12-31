@@ -2,6 +2,10 @@
 
 use std::{collections::HashMap, marker::PhantomData, time::Duration};
 
+use crate::zustand::v4::{
+    self, GleiseDatenSerialisiert, ZugtypSerialisiert as V4ZugtypSerialisiert, geschwindigkeit,
+    plan,
+};
 use serde::{Deserialize, Serialize};
 use zugkontrolle_gleis::{
     gerade::GeradeUnit,
@@ -9,7 +13,8 @@ use zugkontrolle_gleis::{
     kurve::KurveUnit,
     steuerung::{
         geschwindigkeit::{
-            GeschwindigkeitSerialisiert, LeiterSerialisiert, Name as GeschwindigkeitName,
+            GeschwindigkeitSerialisiert, LeiterSerialisiert, Mittelleiter,
+            Name as GeschwindigkeitName, Zweileiter,
         },
         plan::{self as plan_v6, PlanSerialisiert, Übersetzen as _},
         streckenabschnitt::{self, StreckenabschnittSerialisiert},
@@ -18,23 +23,20 @@ use zugkontrolle_gleis::{
         dreiwege::DreiwegeWeicheUnit, gerade::WeicheUnit, kurve::KurvenWeicheUnit,
         s_kurve::SKurvenWeicheUnit,
     },
+    zugtyp::Zugtyp,
 };
-use zugkontrolle_modell::zustand::v4::geschwindigkeit;
 use zugkontrolle_typen::mm::Spurweite;
 use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
 
-use crate::daten::v4::{self, GleiseDatenSerialisiert, plan};
-
 /// Streckenabschnitte und ihre Namen.
-pub(in crate::daten) type StreckenabschnittMapSerialisiert =
+type StreckenabschnittMapSerialisiert =
     HashMap<streckenabschnitt::Name, (StreckenabschnittSerialisiert, Option<GeschwindigkeitName>)>;
 /// Geschwindigkeiten und ihre Namen.
-pub(in crate::daten) type GeschwindigkeitMapSerialisiert =
-    HashMap<GeschwindigkeitName, GeschwindigkeitSerialisiert>;
+type GeschwindigkeitMapSerialisiert = HashMap<GeschwindigkeitName, GeschwindigkeitSerialisiert>;
 
 /// Die serialisierbare Darstellung des aktuellen Zustandes, wie er in Version 4 verwendet wird.
 #[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct ZustandSerialisiert {
+pub struct ZustandSerialisiert {
     /// Der serialisierbare Zugtyp.
     pub zugtyp: ZugtypSerialisiert,
     /// Die serialisierbaren Geschwindigkeiten.
@@ -44,7 +46,7 @@ pub(crate) struct ZustandSerialisiert {
     /// Die serialisierbaren Gleise.
     pub gleise: GleiseDatenSerialisiert,
     /// Die serialisierbaren Pläne.
-    pub pläne: HashMap<plan::Name, PlanSerialisiert>,
+    pub pläne: HashMap<plan_v6::Name, PlanSerialisiert>,
 }
 
 impl<L, S> TryFrom<v4::ZustandSerialisiert<L, S>> for ZustandSerialisiert
@@ -94,9 +96,9 @@ fn from_geschwindigkeiten_v4<S: Into<LeiterSerialisiert>>(
 ///
 /// Verweise über Anschlüsse werden dabei durch Ids/Namen der bekannten Steuerungen ersetzt.
 fn try_from_pläne_v4<L: geschwindigkeit::Leiter, S>(
-    pläne: HashMap<plan::Name, plan::PlanSerialisiert<L, S>>,
+    pläne: HashMap<plan_v6::Name, plan::PlanSerialisiert<L, S>>,
     mut kontext: plan::V4Übersetzer<'_>,
-) -> Result<HashMap<plan::Name, PlanSerialisiert>, plan::PlanKonvertierenFehler>
+) -> Result<HashMap<plan_v6::Name, PlanSerialisiert>, plan::PlanKonvertierenFehler>
 where
     plan::AktionGeschwindigkeitSerialisiert<L, S>:
         Into<plan_v6::AktionGeschwindigkeit<GeschwindigkeitSerialisiert>>,
@@ -151,6 +153,107 @@ pub struct ZugtypSerialisiert {
     pub schalten_zeit: Duration,
 }
 
+impl ZugtypSerialisiert {
+    /// Konvertiere den Zugtyp in die v4-Darstellung für Mittelleiter.
+    #[must_use]
+    pub(crate) fn v4_mittelleiter(self) -> V4ZugtypSerialisiert<Mittelleiter> {
+        V4ZugtypSerialisiert {
+            name: self.name,
+            leiter: self.leiter,
+            spurweite: self.spurweite,
+            geraden: self.geraden,
+            kurven: self.kurven,
+            weichen: self.weichen,
+            dreiwege_weichen: self.dreiwege_weichen,
+            kurven_weichen: self.kurven_weichen,
+            s_kurven_weichen: self.s_kurven_weichen,
+            kreuzungen: self.kreuzungen,
+            pwm_frequenz: self.pwm_frequenz,
+            verhältnis_fahrspannung_überspannung: self.verhältnis_fahrspannung_überspannung,
+            stopp_zeit: self.stopp_zeit,
+            umdrehen_zeit: self.umdrehen_zeit,
+            schalten_zeit: self.schalten_zeit,
+        }
+    }
+
+    /// Konvertiere den Zugtyp in die v4-Darstellung für Zweileiter.
+    #[must_use]
+    pub(crate) fn v4_zweileiter(self) -> V4ZugtypSerialisiert<Zweileiter> {
+        V4ZugtypSerialisiert {
+            name: self.name,
+            leiter: self.leiter,
+            spurweite: self.spurweite,
+            geraden: self.geraden,
+            kurven: self.kurven,
+            weichen: self.weichen,
+            dreiwege_weichen: self.dreiwege_weichen,
+            kurven_weichen: self.kurven_weichen,
+            s_kurven_weichen: self.s_kurven_weichen,
+            kreuzungen: self.kreuzungen,
+            pwm_frequenz: self.pwm_frequenz,
+            verhältnis_fahrspannung_überspannung: PhantomData,
+            stopp_zeit: self.stopp_zeit,
+            umdrehen_zeit: PhantomData,
+            schalten_zeit: self.schalten_zeit,
+        }
+    }
+}
+
+impl From<&Zugtyp> for ZugtypSerialisiert {
+    fn from(zugtyp: &Zugtyp) -> Self {
+        let Zugtyp {
+            name,
+            leiter,
+            spurweite,
+            geraden,
+            kurven,
+            weichen,
+            dreiwege_weichen,
+            kurven_weichen,
+            s_kurven_weichen,
+            kreuzungen,
+            pwm_frequenz,
+            verhältnis_fahrspannung_überspannung,
+            stopp_zeit,
+            umdrehen_zeit,
+            schalten_zeit,
+        } = zugtyp;
+        let leiter = leiter.to_string();
+        /// Erzeuge serialisierbare Darstellungen der Definitions-Maps.
+        macro_rules! erzeuge_zugtyp_maps {
+            ($($gleise: ident),* $(,)?) => {$(
+                let $gleise = $gleise.iter().map(|(id, gleis)| (id.repräsentation(), gleis.clone())).collect();
+            )*};
+        }
+        erzeuge_zugtyp_maps!(
+            geraden,
+            kurven,
+            weichen,
+            dreiwege_weichen,
+            kurven_weichen,
+            s_kurven_weichen,
+            kreuzungen,
+        );
+        ZugtypSerialisiert {
+            name: name.clone(),
+            leiter,
+            spurweite: *spurweite,
+            geraden,
+            kurven,
+            weichen,
+            dreiwege_weichen,
+            kurven_weichen,
+            s_kurven_weichen,
+            kreuzungen,
+            pwm_frequenz: *pwm_frequenz,
+            verhältnis_fahrspannung_überspannung: *verhältnis_fahrspannung_überspannung,
+            stopp_zeit: *stopp_zeit,
+            umdrehen_zeit: *umdrehen_zeit,
+            schalten_zeit: *schalten_zeit,
+        }
+    }
+}
+
 /// Helper-Trait to write generic code for a type or [`PhantomData`] of the same type.
 trait TypeOrPhantomData<T> {
     /// Return [`Some`] value or [`None`] when receiving [`PhantomData`].
@@ -169,14 +272,14 @@ impl<T> TypeOrPhantomData<T> for T {
     }
 }
 
-impl<L> From<v4::ZugtypSerialisiert<L>> for ZugtypSerialisiert
+impl<L> From<V4ZugtypSerialisiert<L>> for ZugtypSerialisiert
 where
     L: geschwindigkeit::Leiter,
     <L as geschwindigkeit::Leiter>::VerhältnisFahrspannungÜberspannung:
         TypeOrPhantomData<NullBisEins>,
     <L as geschwindigkeit::Leiter>::UmdrehenZeit: TypeOrPhantomData<Duration>,
 {
-    fn from(value: v4::ZugtypSerialisiert<L>) -> Self {
+    fn from(value: V4ZugtypSerialisiert<L>) -> Self {
         ZugtypSerialisiert {
             name: value.name,
             leiter: value.leiter,
@@ -226,10 +329,12 @@ mod test {
         canvas::Position, farbe::Farbe, skalar::Skalar, vektor::Vektor, winkel::Winkel,
     };
 
-    use zugkontrolle_modell::zustand::{GleisSerialisiert, v4::geschwindigkeit as v4_g};
+    use crate::zustand::{
+        GleisSerialisiert,
+        v4::{GleiseDatenSerialisiert, geschwindigkeit as v4_g},
+    };
 
     use super::{plan, plan_v6};
-    use crate::daten::v4::GleiseDatenSerialisiert;
 
     /// Die Zwischenstufe einer Weichen-Aktion (Steuerungen statt Ids).
     type Zwischenstufe = plan_v6::AnyAktionSchalten<
@@ -393,7 +498,7 @@ mod test {
                     aktionen: vec![plan::AktionEnum::Ausführen(innerer_plan_fehlend)],
                     endlosschleife: true,
                 };
-            let name = plan::Name("Fahrplan".into());
+            let name = plan_v6::Name("Fahrplan".into());
             let kontext = plan::V4Übersetzer {
                 geschwindigkeiten: &leere_geschwindigkeiten,
                 streckenabschnitte: &leere_streckenabschnitte,
@@ -522,7 +627,7 @@ mod test {
                 endlosschleife: false,
             }
         };
-        let name = plan::Name("Plan".into());
+        let name = plan_v6::Name("Plan".into());
 
         // Erfolgreiche Konvertierung
         let pläne = super::try_from_pläne_v4(

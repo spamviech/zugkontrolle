@@ -2,6 +2,25 @@
 
 use std::{collections::HashMap, fmt::Debug};
 
+use crate::zustand::{
+    GleisSerialisiert,
+    v3::{
+        gerade::GeradeSerialisiert,
+        kreuzung::KreuzungSerialisiert,
+        kurve::KurveSerialisiert,
+        weiche::{
+            dreiwege::DreiwegeWeicheSerialisiert, gerade::WeicheSerialisiert,
+            kurve::KurvenWeicheSerialisiert, s_kurve::SKurvenWeicheSerialisiert,
+        },
+        zugtyp::ZugtypSerialisiert,
+    },
+    v4::{
+        self, GleiseDatenSerialisiert as V4GleiseDatenSerialisiert,
+        ZugtypSerialisiert as V4ZugtypSerialisiert,
+        geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
+        plan::PlanSerialisiert,
+    },
+};
 use associated_list::{AssocList, entry::Entry};
 use log::error;
 use serde::Deserialize;
@@ -11,6 +30,7 @@ use zugkontrolle_gleis::{
     kurve::{Kurve, KurveUnit},
     steuerung::{
         geschwindigkeit,
+        plan::Name as PlanName,
         streckenabschnitt::{self, StreckenabschnittSerialisiert},
     },
     weiche::{
@@ -21,34 +41,11 @@ use zugkontrolle_gleis::{
     },
 };
 use zugkontrolle_id::eindeutig::KeineIdVerfügbar;
-use zugkontrolle_modell::zustand::{
-    GleisSerialisiert,
-    v3::{
-        gerade::GeradeSerialisiert,
-        kreuzung::KreuzungSerialisiert,
-        kurve::KurveSerialisiert,
-        weiche::{
-            dreiwege::DreiwegeWeicheSerialisiert, gerade::WeicheSerialisiert,
-            kurve::KurvenWeicheSerialisiert, s_kurve::SKurvenWeicheSerialisiert,
-        },
-    },
-    v4::geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
-};
 use zugkontrolle_typen::canvas::Position;
-
-use crate::daten::{
-    v3::zugtyp::ZugtypSerialisiert,
-    v4::{
-        self,
-        plan::{self, PlanSerialisiert},
-    },
-};
-
-pub mod zugtyp;
 
 /// Definition und Position eines Gleises.
 #[derive(Debug, Clone, Deserialize)]
-pub struct Gleis<T> {
+pub(crate) struct Gleis<T> {
     /// Wie sieht da Gleis aus, welche [`Anschlüsse`](anschluss::Anschluss) hat es.
     pub definition: T,
     /// Wo auf dem [`Canvas`](iced::widget::canvas::Canvas) wird das Gleis gezeichnet.
@@ -57,21 +54,26 @@ pub struct Gleis<T> {
 
 /// Die serialisierte Darstellung aller Gleise, wie sie in Version 3 verwendet wurde.
 #[derive(Debug, Deserialize)]
-#[allow(clippy::allow_attributes, reason = "unfulfilled_lint_expectations")]
-#[allow(unfulfilled_lint_expectations, reason = "clippy::missing_docs_in_private_items")]
-#[expect(clippy::missing_docs_in_private_items, reason = "Namen sind aussagekräftig genug.")]
 pub(crate) struct GleiseDatenSerialisiert {
+    /// Gespeicherte Geraden.
     pub geraden: Vec<Gleis<GeradeSerialisiert>>,
+    /// Gespeicherte Kurven.
     pub kurven: Vec<Gleis<KurveSerialisiert>>,
+    /// Gespeicherte Weichen.
     pub weichen: Vec<Gleis<WeicheSerialisiert>>,
+    /// Gespeicherte Dreiwegeweichen.
     pub dreiwege_weichen: Vec<Gleis<DreiwegeWeicheSerialisiert>>,
+    /// Gespeicherte Kurvenweichen.
     pub kurven_weichen: Vec<Gleis<KurvenWeicheSerialisiert>>,
+    /// Gespeicherte S-Kurvenweichen.
     pub s_kurven_weichen: Vec<Gleis<SKurvenWeicheSerialisiert>>,
+    /// Gespeicherte Kreuzungen.
     pub kreuzungen: Vec<Gleis<KreuzungSerialisiert>>,
 }
 
 impl GleiseDatenSerialisiert {
     /// Erzeuge ein neues, leeres [`GleiseDatenSerialisiert`].
+    #[must_use]
     pub(crate) const fn neu() -> GleiseDatenSerialisiert {
         GleiseDatenSerialisiert {
             geraden: Vec::new(),
@@ -188,12 +190,12 @@ impl GleiseDatenSerialisiert {
     /// Konvertiere in die serialisierbare Darstellung der Version 4.
     fn v4<L: Leiter>(
         self,
-        zugtyp: &mut v4::ZugtypSerialisiert<L>,
+        zugtyp: &mut V4ZugtypSerialisiert<L>,
         definition_maps: &mut DefinitionMaps,
         nächste_ids: &mut NächsteIds,
         fehler: &mut Vec<KeineIdVerfügbar>,
         streckenabschnitt: Option<&streckenabschnitt::Name>,
-    ) -> v4::GleiseDatenSerialisiert {
+    ) -> V4GleiseDatenSerialisiert {
         /// Erstelle die Maps für die übergebenen `(gleis_art, steuerung_ident, Typ)`-Tripel.
         macro_rules! erstelle_maps {
             ($($gleis_art: ident - $steuerung: ident : $typ: ident),* $(,)?) => {{
@@ -241,7 +243,7 @@ impl GleiseDatenSerialisiert {
                     nächste_ids.$gleis_art = nächste_gleis_id;
                     nächste_ids.definitionen.$gleis_art = nächste_definition_id;
                 )*
-                v4::GleiseDatenSerialisiert { $($gleis_art),* }
+                V4GleiseDatenSerialisiert { $($gleis_art),* }
             }};
         }
 
@@ -258,10 +260,10 @@ impl GleiseDatenSerialisiert {
 }
 
 /// Serialisierbare Streckenabschnitte mit Name.
-pub(in crate::daten) type StreckenabschnittMapSerialisiert =
+pub(crate) type StreckenabschnittMapSerialisiert =
     HashMap<streckenabschnitt::Name, (StreckenabschnittSerialisiert, GleiseDatenSerialisiert)>;
 /// Serialisierbare Geschwindigkeiten mit Name.
-pub(in crate::daten) type GeschwindigkeitMapSerialisiert<LeiterSerialisiert> = HashMap<
+type GeschwindigkeitMapSerialisiert<LeiterSerialisiert> = HashMap<
     geschwindigkeit::Name,
     (GeschwindigkeitSerialisiert<LeiterSerialisiert>, StreckenabschnittMapSerialisiert),
 >;
@@ -287,7 +289,7 @@ pub(crate) struct ZustandSerialisiert<L: Leiter, S> {
     /// Geschwindigkeiten und assoziierte Streckenabschnitte und Gleise.
     pub geschwindigkeiten: GeschwindigkeitMapSerialisiert<S>,
     /// Pläne.
-    pub pläne: HashMap<plan::Name, PlanSerialisiert<L, S>>,
+    pub pläne: HashMap<PlanName, PlanSerialisiert<L, S>>,
 }
 
 impl<L: Leiter, S> ZustandSerialisiert<L, S> {
@@ -348,5 +350,102 @@ impl<L: Leiter, S> ZustandSerialisiert<L, S> {
             gleise,
             pläne,
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use std::{collections::HashMap, time::Duration};
+
+    use zugkontrolle_anschluss::{OutputSerialisiert, polarität::Polarität};
+    use zugkontrolle_gleis::steuerung::{
+        geschwindigkeit::{self, Mittelleiter, MittelleiterSerialisiert},
+        streckenabschnitt::{self, StreckenabschnittSerialisiert},
+    };
+    use zugkontrolle_typen::{
+        canvas::Position, farbe::Farbe, mm::Spurweite, skalar::Skalar, vektor::Vektor,
+        winkel::Winkel,
+    };
+    use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
+
+    use crate::zustand::{
+        v3::{
+            gerade::GeradeSerialisiert,
+            konvertieren::{Gleis, GleiseDatenSerialisiert, ZustandSerialisiert},
+            zugtyp::ZugtypSerialisiert,
+        },
+        v4::geschwindigkeit::GeschwindigkeitSerialisiert,
+    };
+
+    #[test]
+    fn migration_bewahrt_zuordnung_und_geteilte_gleisdefinition() {
+        let definition = GeradeSerialisiert {
+            länge: Skalar(100.),
+            beschreibung: Some("Gerade".to_owned()),
+            kontakt: None,
+        };
+        let position =
+            Position { punkt: Vektor { x: Skalar(0.), y: Skalar(0.) }, winkel: Winkel(0.) };
+        let mut ohne_streckenabschnitt = GleiseDatenSerialisiert::neu();
+        ohne_streckenabschnitt
+            .geraden
+            .push(Gleis { definition: definition.clone(), position: position.clone() });
+        let mut streckengleise = GleiseDatenSerialisiert::neu();
+        streckengleise.geraden.push(Gleis { definition, position });
+        let streckenname = streckenabschnitt::Name("Strecke".to_owned());
+        let geschwindigkeitsname = geschwindigkeit::Name("Fahrt".to_owned());
+        let streckenabschnitt = StreckenabschnittSerialisiert::neu_serialisiert(
+            Farbe { rot: 1., grün: 0., blau: 0. },
+            OutputSerialisiert::Pin { pin: 5, polarität: Polarität::default() },
+        );
+        let geschwindigkeit =
+            GeschwindigkeitSerialisiert { leiter: MittelleiterSerialisiert::default() };
+        let zugtyp = ZugtypSerialisiert::<Mittelleiter> {
+            name: "Test".to_owned(),
+            leiter: "Mittelleiter".to_owned(),
+            spurweite: Spurweite::neu(16.5),
+            geraden: Vec::new(),
+            kurven: Vec::new(),
+            weichen: Vec::new(),
+            dreiwege_weichen: Vec::new(),
+            kurven_weichen: Vec::new(),
+            s_kurven_weichen: Vec::new(),
+            kreuzungen: Vec::new(),
+            pwm_frequenz: NichtNegativ::neu_unchecked(50.),
+            verhältnis_fahrspannung_überspannung: NullBisEins::neu_unchecked(0.5),
+            stopp_zeit: Duration::from_millis(100),
+            umdrehen_zeit: Duration::from_millis(200),
+            schalten_zeit: Duration::from_millis(300),
+        };
+        let zustand = ZustandSerialisiert {
+            zugtyp,
+            ohne_streckenabschnitt,
+            ohne_geschwindigkeit: HashMap::new(),
+            geschwindigkeiten: [(
+                geschwindigkeitsname.clone(),
+                (
+                    geschwindigkeit,
+                    [(streckenname.clone(), (streckenabschnitt, streckengleise))]
+                        .into_iter()
+                        .collect(),
+                ),
+            )]
+            .into_iter()
+            .collect(),
+            pläne: HashMap::new(),
+        };
+        let mut fehler = Vec::new();
+        let v4 = zustand.v4(&mut fehler);
+        assert_eq!(fehler.len(), 0);
+        assert_eq!(v4.zugtyp.geraden.len(), 1);
+        assert_eq!(v4.gleise.geraden.len(), 2);
+        let erste = v4.gleise.geraden.get(&0).expect("Gleis ohne Streckenabschnitt");
+        let zweite = v4.gleise.geraden.get(&1).expect("Gleis im Streckenabschnitt");
+        assert_eq!(erste.definition, zweite.definition);
+        assert_eq!(erste.streckenabschnitt, None);
+        assert_eq!(zweite.streckenabschnitt.as_ref(), Some(&streckenname));
+        let (_strecke, zuordnung) = v4.streckenabschnitte.get(&streckenname).expect("Strecke");
+        assert_eq!(zuordnung.as_ref(), Some(&geschwindigkeitsname));
+        assert!(v4.geschwindigkeiten.contains_key(&geschwindigkeitsname));
     }
 }

@@ -2,9 +2,7 @@
 
 use std::{collections::HashMap, fmt::Debug, time::Duration};
 
-use serde::{Deserialize, Serialize};
-use zugkontrolle_id::eindeutig::KeineIdVerfügbar;
-use zugkontrolle_modell::zustand::{
+use crate::zustand::{
     v3::{
         gerade::GeradeUnit,
         kreuzung::KreuzungUnit,
@@ -14,19 +12,15 @@ use zugkontrolle_modell::zustand::{
             s_kurve::SKurvenWeicheUnit,
         },
     },
-    v4::geschwindigkeit::Leiter,
+    v4::{self, geschwindigkeit::Leiter},
 };
+use serde::{Deserialize, Serialize};
+use zugkontrolle_id::eindeutig::KeineIdVerfügbar;
 use zugkontrolle_typen::mm::Spurweite;
 use zugkontrolle_util::{
     eingeschränkt::NichtNegativ, enumerate_checked::EnumerateCheckedExt as _
 };
 
-use crate::daten::v4;
-
-#[expect(
-    clippy::module_name_repetitions,
-    reason = "Folge Konvention TypName -> TypNameSerialisiert"
-)]
 /// Spurweite, Leitervariante (als Phantomtyp) und alle bekannten Gleise.
 #[derive(zugkontrolle_macros::Debug, zugkontrolle_macros::Clone, Serialize, Deserialize)]
 #[zugkontrolle_debug(<L as Leiter>::VerhältnisFahrspannungÜberspannung: Debug)]
@@ -37,7 +31,7 @@ use crate::daten::v4;
     deserialize = "<L as Leiter>::VerhältnisFahrspannungÜberspannung: Deserialize<'de>, <L as \
                    Leiter>::UmdrehenZeit: Deserialize<'de>",
 ))]
-pub struct ZugtypSerialisiert<L: Leiter> {
+pub(crate) struct ZugtypSerialisiert<L: Leiter> {
     /// Der Name des Zugtyps.
     pub name: String,
     /// Der [Name der Leiter-Art](BekannterLeiter::NAME) des Zugtyps.
@@ -130,6 +124,7 @@ impl<L: Leiter> ZugtypSerialisiert<L> {
 impl<L: Leiter> v4::ZugtypSerialisiert<L> {
     /// Konvertiere in die serialisierbare Darstellung eines [`Zugtyp`],
     /// wie er in Version 3 verwendet wird.
+    #[must_use]
     pub(crate) fn v3(self) -> ZugtypSerialisiert<L> {
         /// Konvertiere die id-maps in [`Vecs`](Vec).
         macro_rules! erstelle_vecs {
@@ -171,5 +166,68 @@ impl<L: Leiter> v4::ZugtypSerialisiert<L> {
             s_kurven_weichen : SKurvenWeicheUnit,
             kreuzungen : KreuzungUnit,
         )
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use std::time::Duration;
+
+    use bincode_next::{
+        config::legacy,
+        serde::{decode_from_slice, encode_to_vec},
+    };
+    use zugkontrolle_gleis::steuerung::geschwindigkeit::Mittelleiter;
+    use zugkontrolle_typen::{mm::Spurweite, skalar::Skalar};
+    use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
+
+    use crate::zustand::v3::{gerade::GeradeUnit, zugtyp::ZugtypSerialisiert};
+
+    #[test]
+    fn v3_zugtyp_wird_gelesen_und_zu_v4_und_zurück_konvertiert() {
+        let bisher = ZugtypSerialisiert::<Mittelleiter> {
+            name: "Test".to_owned(),
+            leiter: "Mittelleiter".to_owned(),
+            spurweite: Spurweite::neu(16.5),
+            geraden: vec![GeradeUnit {
+                länge: Skalar(100.),
+                beschreibung: Some("Gerade".to_owned()),
+                kontakt: (),
+            }],
+            kurven: Vec::new(),
+            weichen: Vec::new(),
+            dreiwege_weichen: Vec::new(),
+            kurven_weichen: Vec::new(),
+            s_kurven_weichen: Vec::new(),
+            kreuzungen: Vec::new(),
+            pwm_frequenz: NichtNegativ::neu_unchecked(50.),
+            verhältnis_fahrspannung_überspannung: NullBisEins::neu_unchecked(0.5),
+            stopp_zeit: Duration::from_millis(100),
+            umdrehen_zeit: Duration::from_millis(200),
+            schalten_zeit: Duration::from_millis(300),
+        };
+        let optionen = legacy().with_fixed_int_encoding();
+        let bytes = encode_to_vec(&bisher, optionen).expect("V3-Zugtyp speichern");
+        let (gelesen, länge): (ZugtypSerialisiert<Mittelleiter>, usize) =
+            decode_from_slice(&bytes, optionen).expect("V3-Zugtyp laden");
+        assert_eq!(länge, bytes.len());
+        let mut fehler = Vec::new();
+        let v4 = gelesen.v4(&mut fehler);
+        assert_eq!(fehler.len(), 0);
+        assert_eq!(v4.geraden.len(), 1);
+        let zurück = v4.v3();
+        assert_eq!(zurück.name, bisher.name);
+        assert_eq!(zurück.leiter, bisher.leiter);
+        assert_eq!(zurück.spurweite, bisher.spurweite);
+        assert_eq!(zurück.geraden, bisher.geraden);
+        assert_eq!(zurück.pwm_frequenz, bisher.pwm_frequenz);
+        assert_eq!(
+            zurück.verhältnis_fahrspannung_überspannung,
+            bisher.verhältnis_fahrspannung_überspannung
+        );
+        assert_eq!(zurück.stopp_zeit, bisher.stopp_zeit);
+        assert_eq!(zurück.umdrehen_zeit, bisher.umdrehen_zeit);
+        assert_eq!(zurück.schalten_zeit, bisher.schalten_zeit);
+        assert_eq!(encode_to_vec(&zurück, optionen).expect("V3-Zugtyp speichern"), bytes);
     }
 }

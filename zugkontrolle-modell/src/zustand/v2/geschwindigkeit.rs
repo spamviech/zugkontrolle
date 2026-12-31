@@ -5,11 +5,44 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use zugkontrolle_anschluss::{pin::pwm, polarität::Polarität};
 use zugkontrolle_gleis::steuerung::geschwindigkeit::{
-    MittelleiterSerialisiert as AktuellMittelleiter, Name as AktuellName,
+    Mittelleiter, MittelleiterSerialisiert as AktuellMittelleiter, Name as AktuellName, Zweileiter,
     ZweileiterSerialisiert as AktuellZweileiter,
 };
 
-use crate::zustand::{v2::anschluss::OutputSerialisiert, v4::geschwindigkeit as v4};
+use zugkontrolle_gleis::zugtyp::Zugtyp;
+
+use crate::zustand::{
+    v2::anschluss::OutputSerialisiert,
+    v3,
+    v4::geschwindigkeit::{self as v4, BekannterLeiter},
+    v6::ZugtypSerialisiert,
+};
+
+/// Ein unterstützter Leiter mit über Namen identifizierten Zugtypen.
+pub(crate) trait BekannterZugtyp: BekannterLeiter {
+    /// Serialisierbare Repräsentation in Version 2.
+    type V2;
+
+    /// Erzeuge einen Zugtyp mit der entsprechenden Leiter-Art anhand seines Namens.
+    fn bekannter_zugtyp(name: &str) -> Option<v3::zugtyp::ZugtypSerialisiert<Self>>;
+}
+
+impl BekannterZugtyp for Mittelleiter {
+    type V2 = MittelleiterSerialisiert;
+
+    fn bekannter_zugtyp(name: &str) -> Option<v3::zugtyp::ZugtypSerialisiert<Self>> {
+        (name == "Märklin")
+            .then(|| ZugtypSerialisiert::from(Zugtyp::märklin()).v4_mittelleiter().v3())
+    }
+}
+
+impl BekannterZugtyp for Zweileiter {
+    type V2 = ZweileiterSerialisiert;
+
+    fn bekannter_zugtyp(name: &str) -> Option<v3::zugtyp::ZugtypSerialisiert<Self>> {
+        (name == "Lego").then(|| ZugtypSerialisiert::from(Zugtyp::lego()).v4_zweileiter().v3())
+    }
+}
 
 /// Nicht-leerer Vektor.
 ///

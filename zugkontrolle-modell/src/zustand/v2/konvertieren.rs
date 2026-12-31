@@ -2,11 +2,9 @@
 
 use std::collections::HashMap;
 
-use serde::Deserialize;
-use zugkontrolle_gleis::steuerung::plan;
-use zugkontrolle_modell::zustand::v2::{
+use crate::zustand::v2::{
     gerade::GeradeSerialisiert,
-    geschwindigkeit::GeschwindigkeitMapSerialisiert,
+    geschwindigkeit::{BekannterZugtyp, GeschwindigkeitMapSerialisiert},
     kreuzung::KreuzungSerialisiert,
     kurve::KurveSerialisiert,
     streckenabschnitt::{self, StreckenabschnittMapSerialisiert},
@@ -15,18 +13,15 @@ use zugkontrolle_modell::zustand::v2::{
         kurve::KurvenWeicheSerialisiert, s_kurve::SKurvenWeicheSerialisiert,
     },
 };
+use crate::zustand::{de_serialisieren::V4DeserialisierenFehler, v3::konvertieren as v3};
+use serde::Deserialize;
+use zugkontrolle_gleis::steuerung::plan;
 use zugkontrolle_typen::canvas::Position;
 use zugkontrolle_util::void::Void;
 
-use crate::daten::{
-    de_serialisieren::V4DeserialisierenFehler, v2::geschwindigkeit::BekannterZugtyp, v3,
-};
-
-pub mod geschwindigkeit;
-
 /// Darstellung eines [`Gleises`](aktuell::Gleis) bei Version 2.
-#[derive(Deserialize)]
-pub(in crate::daten::v2) struct Gleis<T> {
+#[derive(Debug, Deserialize)]
+struct Gleis<T> {
     /// Die Definition des Gleises.
     definition: T,
     /// Die Position des Gleises.
@@ -36,7 +31,7 @@ pub(in crate::daten::v2) struct Gleis<T> {
 }
 
 /// Der serialisierbare Zustand, wie er in Version 2 verwendet wurde.
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[allow(clippy::allow_attributes, reason = "unfulfilled_lint_expectations")]
 #[allow(unfulfilled_lint_expectations, reason = "clippy::missing_docs_in_private_items")]
 #[expect(clippy::missing_docs_in_private_items, reason = "Namen sind aussagekräftig genug.")]
@@ -119,5 +114,64 @@ impl<L: 'static + BekannterZugtyp, S: From<<L as BekannterZugtyp>::V2>>
             geschwindigkeiten,
             pläne: v2.pläne.into_values().map(|void| void.unreachable()).collect(),
         })
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use std::collections::HashMap;
+
+    use zugkontrolle_gleis::steuerung::geschwindigkeit::{
+        Mittelleiter, MittelleiterSerialisiert as AktuellMittelleiter, Zweileiter,
+        ZweileiterSerialisiert as AktuellZweileiter,
+    };
+
+    use crate::zustand::{
+        de_serialisieren::V4DeserialisierenFehler,
+        v2::{
+            geschwindigkeit::{MittelleiterSerialisiert, ZweileiterSerialisiert},
+            konvertieren::GleiseVecs,
+        },
+        v3::konvertieren::ZustandSerialisiert,
+    };
+
+    /// Erzeuge einen leeren v2-Zustand für den angegebenen Zugtyp.
+    fn leer<T>(name: &str) -> GleiseVecs<T> {
+        GleiseVecs {
+            name: name.to_owned(),
+            geraden: Vec::new(),
+            kurven: Vec::new(),
+            weichen: Vec::new(),
+            dreiwege_weichen: Vec::new(),
+            kurven_weichen: Vec::new(),
+            s_kurven_weichen: Vec::new(),
+            kreuzungen: Vec::new(),
+            streckenabschnitte: HashMap::new(),
+            geschwindigkeiten: HashMap::new(),
+            pläne: [].into_iter().collect(),
+        }
+    }
+
+    #[test]
+    fn bekannte_zugtypen_werden_passend_zum_leiter_migriert() {
+        let mitte: ZustandSerialisiert<Mittelleiter, AktuellMittelleiter> =
+            leer::<MittelleiterSerialisiert>("Märklin").try_into().expect("Märklin bekannt");
+        let zwei: ZustandSerialisiert<Zweileiter, AktuellZweileiter> =
+            leer::<ZweileiterSerialisiert>("Lego").try_into().expect("Lego bekannt");
+        assert_eq!(mitte.zugtyp.name, "Märklin");
+        assert_eq!(zwei.zugtyp.name, "Lego");
+        assert_eq!(mitte.ohne_streckenabschnitt.geraden.len(), 0);
+        assert_eq!(zwei.ohne_streckenabschnitt.geraden.len(), 0);
+    }
+
+    #[test]
+    fn unbekannter_zugtyp_wird_abgelehnt() {
+        let ergebnis: Result<ZustandSerialisiert<Mittelleiter, AktuellMittelleiter>, _> =
+            leer::<MittelleiterSerialisiert>("Lego").try_into();
+        assert!(matches!(
+            ergebnis,
+            Err(V4DeserialisierenFehler::UnbekannterZugtyp { zugtyp, leiter: "Mittelleiter" })
+                if zugtyp == "Lego"
+        ));
     }
 }

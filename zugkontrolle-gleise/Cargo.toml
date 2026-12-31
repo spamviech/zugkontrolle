@@ -20,7 +20,6 @@ zugkontrolle-id.workspace = true
 zugkontrolle-macros.workspace = true
 zugkontrolle-typen.workspace = true
 zugkontrolle-util.workspace = true
-associated_list.workspace = true
 bincode-next.workspace = true
 either.workspace = true
 enum-iterator.workspace = true
@@ -29,7 +28,6 @@ kommandozeilen_argumente.workspace = true
 log.workspace = true
 nonempty.workspace = true
 rstar.workspace = true
-serde.workspace = true
 smol.workspace = true
 thiserror.workspace = true
 

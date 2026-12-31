@@ -1,18 +1,15 @@
 //! Serialisierbare Darstellung eines [`Plan`]s in Version 4.X.
 
-#![expect(clippy::pub_use, reason = "Erlaube einfache Anpassung der Typsignaturen.")]
-
 use std::{collections::HashMap, fmt::Debug, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use zugkontrolle_anschluss::polarität::Fließend;
-pub use zugkontrolle_gleis::steuerung::plan::Name;
 use zugkontrolle_gleis::{
     steuerung::{
         aktualisieren::MitSteuerung,
         geschwindigkeit::{self as v6_geschwindigkeit, Fahrtrichtung, LeiterSerialisiert},
         kontakt::KontaktSerialisiert,
-        plan::{self as v6, AktionSchalten, GeradeWeicheId, KontaktId, PlanIds, Übersetzen},
+        plan::{self as v6, AktionSchalten, GeradeWeicheId, KontaktId, Name, PlanIds, Übersetzen},
         streckenabschnitt::{self as v6_streckenabschnitt, StreckenabschnittSerialisiert},
         weiche::WeicheSerialisiert,
     },
@@ -22,13 +19,21 @@ use zugkontrolle_gleis::{
     },
 };
 use zugkontrolle_id::Repräsentation;
-use zugkontrolle_modell::zustand::{
-    GleisSerialisiert,
-    v4::geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
-};
 use zugkontrolle_util::void::Void;
 
-use crate::daten::{v4::GleiseDatenSerialisiert, v6::StreckenabschnittMapSerialisiert};
+use crate::zustand::{
+    GleisSerialisiert,
+    v4::{
+        GleiseDatenSerialisiert,
+        geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
+    },
+};
+
+/// Streckenabschnitte mit ihrer optional zugeordneten Geschwindigkeit.
+type StreckenabschnittMapSerialisiert = HashMap<
+    v6_streckenabschnitt::Name,
+    (StreckenabschnittSerialisiert, Option<v6_geschwindigkeit::Name>),
+>;
 
 /// Eine Weichen-Aktion eines älteren Plans besitzt keine Steuerung.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -399,7 +404,7 @@ impl<K4: Into<K6>, K6> From<AktionWarten<K4>> for v6::AktionWarten<K6> {
 
 /// Die bekannten Steuerungen, um alte Verweise (über die Anschlüsse) auf Ids/Namen abzubilden.
 #[derive(Debug, Clone, Copy)]
-pub(in crate::daten) struct V4Übersetzer<'t> {
+pub(crate) struct V4Übersetzer<'t> {
     /// Alle Geschwindigkeiten mit ihrem Namen.
     pub geschwindigkeiten:
         &'t HashMap<v6_geschwindigkeit::Name, v6_geschwindigkeit::GeschwindigkeitSerialisiert>,

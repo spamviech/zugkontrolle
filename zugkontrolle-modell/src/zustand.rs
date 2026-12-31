@@ -31,9 +31,11 @@ use zugkontrolle_typen::{
     verbindung::{self, Verbindung},
 };
 
+pub mod de_serialisieren;
 pub mod v2;
 pub mod v3;
 pub mod v4;
+pub mod v6;
 
 /// Definition, Steuerung und Position eines Gleises.
 #[derive(zugkontrolle_macros::Debug, zugkontrolle_macros::Clone)]
