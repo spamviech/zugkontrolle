@@ -63,6 +63,7 @@ pub mod aktionen;
 #[path = "geräte.rs"]
 pub mod geräte;
 pub mod lebenszyklus;
+pub mod zustand;
 
 #[cfg(test)]
 mod test;

@@ -110,6 +110,7 @@ Reiner Umbau ohne Verhaltensänderung.
 - [x] `zugkontrolle-modell/Cargo.toml`: benötigte Abhängigkeiten ergänzen
 - [-] `zugkontrolle-modell/src/zustand.rs`: `Zustand` (als `Anlage`), `Gleis`, `GleiseDaten`,
   Geometrie und Fehlertypen aus `daten.rs` verschieben
+  - [x] RStern und Einrastgeometrie ins Modell verschieben
 - [ ] `zugkontrolle-modell/src/zustand/`: `de_serialisieren`, `v2`, `v3`, `v4`, `v6` samt Tests
   verschieben
 - [ ] `de_serialisieren.rs`: `speichern`/`laden` als Methoden von `Anlage` ohne `Gleise` und
@@ -120,7 +121,7 @@ Reiner Umbau ohne Verhaltensänderung.
 
 **Automated Verification**:
 - [ ] Alle verschobenen Serialisierungs- und Zustandstests laufen unverändert
-- [x] Neuer Test: jede Datei in `bin/` lädt ohne Deserialisierungsfehler
+- [x] Neuer Test: alle `.zug`-Fixtures in `zugkontrolle-gleise/src/daten/test-data/` lassen sich deserialisieren
 - [ ] `cargo fmt --all -- --check`, `cargo test --workspace --no-fail-fast --all-targets`,
   `cargo clippy --workspace --all-targets -- --deny warnings`
 

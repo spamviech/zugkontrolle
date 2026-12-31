@@ -1101,7 +1101,7 @@ mod test {
         assert_eq!(
             zustand
                 .geschwindigkeit_status(&geschwindigkeit_name())
-                .expect("Geschwindigkeitsstatus vorhanden")
+                .expect("Geschwindigkeits-Status vorhanden")
                 .wert,
             5
         );
@@ -1113,7 +1113,7 @@ mod test {
         assert_eq!(
             zustand
                 .streckenabschnitt_status(&streckenabschnitt_name())
-                .expect("Streckenabschnittstatus vorhanden")
+                .expect("Streckenabschnitt-Status vorhanden")
                 .fließend,
             Fließend::Fließend
         );

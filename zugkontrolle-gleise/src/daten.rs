@@ -16,10 +16,7 @@ use iced::{
 };
 use log::error;
 use nonempty::nonempty;
-use rstar::{
-    RTree, RTreeObject as _,
-    primitives::{GeomWithData, Rectangle},
-};
+use rstar::primitives::{GeomWithData, Rectangle};
 use thiserror::Error;
 use zugkontrolle_anschluss::{
     Fehler, Lager,
@@ -53,7 +50,10 @@ use zugkontrolle_gleis::{
     zugtyp::Zugtyp,
 };
 use zugkontrolle_id::{GleisId, eindeutig::KeineIdVerfügbar};
-use zugkontrolle_modell::{Ereignis, LadenDaten, Status};
+use zugkontrolle_modell::{
+    Ereignis, LadenDaten, Status,
+    zustand::{RStern, RSternEintrag, einraste_position, überlappende_verbindungen},
+};
 use zugkontrolle_typen::{
     Innerhalb, Transparenz, Zeichnen,
     canvas::{
@@ -63,10 +63,9 @@ use zugkontrolle_typen::{
     farbe::Farbe,
     mm::Spurweite,
     nachschlagen::Nachschlagen as _,
-    rechteck::Rechteck,
     skalar::Skalar,
     vektor::Vektor,
-    verbindung::{self, Verbindung},
+    verbindung::Verbindung,
     winkel::{self, Winkel},
 };
 
@@ -626,13 +625,6 @@ where
     }
 }
 
-/// Ein Element im [`RStern`].
-type RSternEintrag = GeomWithData<Rectangle<Vektor>, (AnyGleisDefinitionId, Position)>;
-
-/// Alle Gleise/GleisIds, optimiert für die örtliche Suche,
-/// z.B. alle Einträge innerhalb eines Rechtecks.
-pub(crate) type RStern = RTree<RSternEintrag>;
-
 /// Alle aktuell bekannten Gleise.
 #[derive(Debug)]
 pub(crate) struct GleiseDaten {
@@ -719,127 +711,6 @@ impl GleiseDaten {
             rstern: RStern::new(),
         }
     }
-}
-
-/// Wie weit dürfen Verbindungen voneinander entfernt sein,
-/// bevor sie nicht mehr als überlappend angesehen werden.
-const ÜBERLAPPENDE_VERBINDUNG_GENAUIGKEIT: Skalar = Skalar(5.);
-
-/// Alle Verbindungen in der Nähe der übergebenen Position im zugehörigen [`RStern`].
-/// Der erste Rückgabewert sind alle [`Verbindungen`](Verbindung) in der Nähe,
-/// der zweite, ob eine Verbindung der `gehalten_id` darunter war.
-fn überlappende_verbindungen<'t>(
-    rstern: &'t RStern,
-    zugtyp: &'t Zugtyp,
-    verbindung: &'t Verbindung,
-    eigene_id: Option<&'t AnyId>,
-    ist_gehalten: impl 't + Fn(AnyId) -> bool,
-) -> (Vec<Verbindung>, bool) {
-    let vektor_genauigkeit =
-        Vektor { x: ÜBERLAPPENDE_VERBINDUNG_GENAUIGKEIT, y: ÜBERLAPPENDE_VERBINDUNG_GENAUIGKEIT };
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "Wie f32: Schlimmstenfalls kommt es zu Genauigkeits-Problemen"
-    )]
-    let kandidaten_rechteck = Rechteck {
-        ecke_a: verbindung.position + vektor_genauigkeit,
-        ecke_b: verbindung.position - vektor_genauigkeit,
-    };
-    let kandidaten =
-        rstern.locate_in_envelope_intersecting(Rectangle::from(kandidaten_rechteck).envelope());
-    let mut gehalten = false;
-    let überlappend = kandidaten.flat_map(|kandidat| {
-        /// Erhalte alle Verbindungen für eine Definition.
-        fn alle_verbindungen<T, Name>(definition: &T) -> Vec<Verbindung>
-        where
-            T: verbindung::Nachschlagen<Name>,
-        {
-            definition.referenzen().into_iter().map(|(_name, verbindung)| *verbindung).collect()
-        }
-
-        let (kandidat_ids, position) = &kandidat.data;
-        let mut überlappend = Vec::new();
-
-        /// Hilfs-Makro für [`mit_any_id`]:
-        /// Erhalte alle Verbindungen für die `kandidat_id` und ob sie aktuell gehalten ist.
-        macro_rules! erhalte_alle_verbindungen {
-            ($definitionen:expr, $gleis_id:expr, $definition_id:expr) => {{
-                let kandidat_id = AnyId::from($gleis_id.clone());
-                let nicht_eigene_id = Some(&kandidat_id) != eigene_id;
-                nicht_eigene_id.then(|| {
-                    $definitionen.get(&$definition_id).map(|definition| {
-                        (
-                            alle_verbindungen(&definition.verbindungen_an_position(
-                                &(),
-                                zugtyp.spurweite,
-                                position.clone(),
-                            )),
-                            ist_gehalten(kandidat_id),
-                        )
-                    })
-                })
-            }};
-        }
-
-        let (kandidat_verbindungen, kandidat_ist_gehalten) = {
-            mit_any_id!(
-                {ref zugtyp},
-                [AnyGleisDefinitionId => gleis_id, definition_id] &kandidat_ids
-                => erhalte_alle_verbindungen!()
-            )
-        }
-        .flatten()
-        .unwrap_or((Vec::new(), false));
-        for kandidat_verbindung in kandidat_verbindungen {
-            #[expect(
-                clippy::arithmetic_side_effects,
-                reason = "Wie f32: Schlimmstenfalls kommt es zu Genauigkeits-Problemen"
-            )]
-            if (verbindung.position - kandidat_verbindung.position).länge()
-                < ÜBERLAPPENDE_VERBINDUNG_GENAUIGKEIT
-            {
-                überlappend.push(kandidat_verbindung);
-                gehalten |= kandidat_ist_gehalten;
-            }
-        }
-        überlappend
-    });
-    (überlappend.collect(), gehalten)
-}
-
-/// Berechne die Einraste-Position für ein Gleis `U` an der `position`,
-/// abhängig von den Gleisen im [`RStern`]:\
-/// Wenn eine [`Verbindung`] der `definition` mit einer Verbindung aus dem [`RStern`]
-/// [überlappt](ÜBERLAPPENDE_VERBINDUNG_GENAUIGKEIT) wird die `position` so angepasst,
-/// dass die Verbindungen entgegengesetzt an gleicher Position sind.\
-/// Wenn keine Verbindung überlappt, gebe die `position` unverändert zurück.
-fn einraste_position<U: Zeichnen<Z>, Z>(
-    rstern: &RStern,
-    zugtyp: &Zugtyp,
-    definition: &U,
-    id: Option<&AnyId>,
-    z: &Z,
-    position: Position,
-) -> Position {
-    let mut snap = None;
-    let verbindungen = definition.verbindungen_an_position(z, zugtyp.spurweite, position.clone());
-    verbindungen.für_alle(|verbindung_name, verbindung| {
-        if snap.is_none() {
-            let (überlappende, _gehalten) =
-                überlappende_verbindungen(rstern, zugtyp, verbindung, id, |_gleis_id| false);
-            snap =
-                überlappende.into_iter().next().map(|überlappend| (verbindung_name, überlappend));
-        }
-    });
-    snap.map_or(position, |(einrasten_name, einrasten_verbindung)| {
-        Position::anliegend_position(
-            definition,
-            z,
-            zugtyp.spurweite,
-            &einrasten_name,
-            einrasten_verbindung,
-        )
-    })
 }
 
 /// Fehler beim [`hinzufügen`](crate::gleise::Gleise::hinzufügen) eines Gleises.
@@ -1283,12 +1154,11 @@ fn zeichne_gleis<T>(
 pub(crate) struct GehaltenVerbindung {
     /// Ist die `gleis_id` aktuell gehalten.
     gehalten: bool,
-    /// Gibt es eine [überlappende](ÜBERLAPPENDE_VERBINDUNG_GENAUIGKEIT) Verbindung.
+    /// Gibt es eine überlappende Verbindung.
     andere: bool,
-    /// Gibt es eine entgegengesetzte,
-    /// [überlappende](ÜBERLAPPENDE_VERBINDUNG_GENAUIGKEIT) Verbindung.
+    /// Gibt es eine entgegengesetzte, überlappende Verbindung.
     andere_entgegengesetzt: bool,
-    /// Gibt es eine gehaltene [überlappende](ÜBERLAPPENDE_VERBINDUNG_GENAUIGKEIT) Verbindung.
+    /// Gibt es eine gehaltene überlappende Verbindung.
     andere_gehalten: bool,
 }
 
