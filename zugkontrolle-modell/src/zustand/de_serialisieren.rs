@@ -1,5 +1,7 @@
 //! Format-Erkennung und Migration gespeicherter Zustände.
 
+use std::io;
+
 use bincode_next::{
     config::{
         BincodeLegacyFormat, Configuration, FingerprintDisabled, Fixint, LittleEndian, LsbFirst,
@@ -9,8 +11,18 @@ use bincode_next::{
     serde::decode_from_slice,
 };
 use serde::{Deserialize, de::DeserializeOwned};
-use zugkontrolle_gleis::steuerung::geschwindigkeit::{
-    Mittelleiter, MittelleiterSerialisiert, Zweileiter, ZweileiterSerialisiert,
+use zugkontrolle_anschluss::{
+    pcf8574,
+    pin::{self, input},
+};
+use zugkontrolle_gleis::{
+    id::AnyDefinitionId,
+    steuerung::{
+        geschwindigkeit::{
+            self, Mittelleiter, MittelleiterSerialisiert, Zweileiter, ZweileiterSerialisiert,
+        },
+        plan, streckenabschnitt,
+    },
 };
 use zugkontrolle_id::eindeutig::KeineIdVerfügbar;
 
@@ -19,6 +31,7 @@ use crate::zustand::{
     v3::konvertieren as v3,
     v4::{self, geschwindigkeit as v4_geschwindigkeit, plan::PlanKonvertierenFehler},
     v6::ZustandSerialisiert,
+    zugtyp::ZugtypDeserialisierenFehler,
 };
 
 /// Bincode-Optionen für das bestehende Speicherformat.
@@ -44,6 +57,93 @@ pub enum DecodeError {
 impl From<error::DecodeError> for DecodeError {
     fn from(value: error::DecodeError) -> Self {
         DecodeError::Decode(value)
+    }
+}
+
+/// Fehler, der beim Laden einer Anlage auftreten kann.
+#[derive(Debug, zugkontrolle_macros::From)]
+pub enum LadenFehler {
+    /// Ein IO-Fehler.
+    IO(io::Error),
+    /// Fehler beim Reservieren eines Anschlusses.
+    Anschluss(zugkontrolle_anschluss::Fehler),
+    /// Fehler beim Rekonstruieren des Zugtyps.
+    ZugtypDeserialisieren(ZugtypDeserialisierenFehler),
+    /// Fehler beim Deserialisieren gespeicherter Daten.
+    BincodeDeserialisieren {
+        /// Fehler beim aktuellen Speicherformat.
+        aktuell: DecodeError,
+        /// Fehler beim älteren Mittelleiter-Format.
+        mittelleiter: V4DeserialisierenFehler,
+        /// Fehler beim älteren Zweileiter-Format.
+        zweileiter: V4DeserialisierenFehler,
+    },
+    /// Fehler beim Konvertieren eines älteren Plans.
+    PlanKonvertieren(PlanKonvertierenFehler),
+    /// Ein Plan referenziert eine unbekannte Steuerung.
+    UnbekannteReferenz {
+        /// Der Name des Plans.
+        plan: plan::Name,
+        /// Die unbekannte Referenz.
+        referenz: UnbekannteReferenz,
+    },
+    /// Ein Gleis mit unbekannter Definitions-ID.
+    UnbekannteDefinition {
+        /// Die ID ohne zugehörigen Eintrag im Zugtyp.
+        id: AnyDefinitionId,
+    },
+}
+
+/// Eine unbekannte Steuerung wird referenziert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnbekannteReferenz {
+    /// Eine unbekannte Geschwindigkeit.
+    Geschwindigkeit(geschwindigkeit::Name),
+    /// Ein unbekannter Streckenabschnitt.
+    Streckenabschnitt(streckenabschnitt::Name),
+    /// Ein unbekanntes Gleis.
+    Gleis {
+        /// Die Art des Gleises.
+        art: &'static str,
+        /// Die gespeicherte ID des Gleises.
+        id: zugkontrolle_id::Repräsentation,
+    },
+}
+
+impl From<DeserialisierenFehler> for LadenFehler {
+    fn from(fehler: DeserialisierenFehler) -> Self {
+        match fehler {
+            DeserialisierenFehler::PlanKonvertieren(fehler) => {
+                LadenFehler::PlanKonvertieren(fehler)
+            },
+            DeserialisierenFehler::BincodeDeserialisieren { aktuell, mittelleiter, zweileiter } => {
+                LadenFehler::BincodeDeserialisieren { aktuell, mittelleiter, zweileiter }
+            },
+        }
+    }
+}
+
+impl From<input::Fehler> for LadenFehler {
+    fn from(fehler: input::Fehler) -> Self {
+        LadenFehler::Anschluss(fehler.into())
+    }
+}
+
+impl From<pcf8574::Fehler> for LadenFehler {
+    fn from(fehler: pcf8574::Fehler) -> Self {
+        LadenFehler::Anschluss(fehler.into())
+    }
+}
+
+impl From<pin::ReservierenFehler> for LadenFehler {
+    fn from(fehler: pin::ReservierenFehler) -> Self {
+        LadenFehler::Anschluss(fehler.into())
+    }
+}
+
+impl From<KeineIdVerfügbar> for LadenFehler {
+    fn from(fehler: KeineIdVerfügbar) -> Self {
+        LadenFehler::Anschluss(fehler.into())
     }
 }
 

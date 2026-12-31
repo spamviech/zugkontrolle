@@ -1,6 +1,6 @@
 //! speichern und laden Methode für [`Gleise`].
 
-use std::{collections::HashMap, fs, io, path::Path};
+use std::{collections::HashMap, fs, path::Path};
 
 use bincode_next::serde::encode_into_std_write;
 use nonempty::NonEmpty;
@@ -8,36 +8,25 @@ use rstar::primitives::{GeomWithData, Rectangle};
 use zugkontrolle_anschluss::{
     Lager,
     de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
-    pcf8574,
-    pin::{self, input},
     polarität::Fließend,
 };
 use zugkontrolle_gleis::{
-    gerade::Gerade,
     id::{AnyDefinitionId, AnyGleisDefinitionId, DefinitionId},
-    kreuzung::Kreuzung,
-    kurve::Kurve,
     steuerung::{
         aktualisieren::MitSteuerung,
-        geschwindigkeit::{self, LeiterVariante},
-        plan::{self, IdsSerialisieren, LaufzeitIds, SerialisiertIds, Übersetzen},
+        plan::{IdsSerialisieren, Übersetzen as _},
         status::{GeschwindigkeitStatus, StreckenabschnittStatus},
-        streckenabschnitt,
-    },
-    weiche::{
-        dreiwege::DreiwegeWeiche, gerade::Weiche, kurve::KurvenWeiche, s_kurve::SKurvenWeiche,
     },
     zugtyp::{DefinitionMap, Zugtyp},
 };
-use zugkontrolle_id::{GleisId, eindeutig::KeineIdVerfügbar};
+use zugkontrolle_id::GleisId;
 use zugkontrolle_modell::zustand::{
     GleisSerialisiert,
-    de_serialisieren::{
-        BINCODE_OPTIONS, DecodeError, DeserialisierenFehler, V4DeserialisierenFehler,
-        deserialisiere_zustand,
-    },
-    v4::{GleiseDatenSerialisiert, plan::PlanKonvertierenFehler},
+    de_serialisieren::{BINCODE_OPTIONS, LadenFehler, deserialisiere_zustand},
+    ids::{IdMaps, IdÜbersetzer},
+    v4::GleiseDatenSerialisiert,
     v6::{ZugtypSerialisiert, ZustandSerialisiert},
+    zugtyp::{ZugtypDeserialisierenFehler, reserviere_zugtyp},
 };
 use zugkontrolle_typen::{Zeichnen, mm::Spurweite};
 
@@ -45,93 +34,6 @@ use crate::{
     Fehler, Gleise,
     daten::{GleisMap, GleiseDaten, RStern, RSternEintrag, Zustand},
 };
-
-/// Fehler der beim [`Laden`](Gleise::laden) auftreten kann.
-#[derive(Debug, zugkontrolle_macros::From)]
-pub enum LadenFehler {
-    /// Ein IO-Fehler.
-    IO(io::Error),
-    /// Fehler beim reservieren eines [`Anschlusses`](anschluss::Anschluss).
-    Anschluss(zugkontrolle_anschluss::Fehler),
-    /// Der Leiter stimmt nicht mit dem Namen überein.
-    ZugtypDeserialisieren(ZugtypDeserialisierenFehler),
-    /// Fehler beim Deserialisieren (laden) gespeicherter Daten.
-    BincodeDeserialisieren {
-        /// Fehler beim Deserialisieren nach aktuellem Speicherformat.
-        aktuell: DecodeError,
-        /// Fehler beim Deserialisieren nach Version-4 (oder früher) Speicherformat (Mittelleiter).
-        mittelleiter: V4DeserialisierenFehler,
-        /// Fehler beim Deserialisieren nach Version-4 (oder früher) Speicherformat (Zweileiter).
-        zweileiter: V4DeserialisierenFehler,
-    },
-    /// Fehler beim Konvertieren eines Plans aus einem älteren Speicherformat.
-    PlanKonvertieren(PlanKonvertierenFehler),
-    /// Ein [`Plan`](plan::Plan) referenziert eine unbekannte Steuerung.
-    /// Der Plan wird nicht geladen.
-    UnbekannteReferenz {
-        /// Der Name des Plans.
-        plan: plan::Name,
-        /// Die unbekannte Referenz.
-        referenz: UnbekannteReferenz,
-    },
-    /// Ein Gleis mit unbekannter [`DefinitionId`].
-    UnbekannteDefinition {
-        /// Die Id ohne zugehörigen Eintrag im [`Zugtyp`].
-        id: AnyDefinitionId,
-    },
-}
-
-/// Eine unbekannte Steuerung wird referenziert.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UnbekannteReferenz {
-    /// Eine unbekannte [`Geschwindigkeit`].
-    Geschwindigkeit(geschwindigkeit::Name),
-    /// Ein unbekannter [`Streckenabschnitt`].
-    Streckenabschnitt(streckenabschnitt::Name),
-    /// Ein unbekanntes Gleis.
-    Gleis {
-        /// Die Art des Gleises.
-        art: &'static str,
-        /// Die gespeicherte Id des Gleises.
-        id: zugkontrolle_id::Repräsentation,
-    },
-}
-
-impl From<DeserialisierenFehler> for LadenFehler {
-    fn from(fehler: DeserialisierenFehler) -> Self {
-        match fehler {
-            DeserialisierenFehler::PlanKonvertieren(fehler) => {
-                LadenFehler::PlanKonvertieren(fehler)
-            },
-            DeserialisierenFehler::BincodeDeserialisieren { aktuell, mittelleiter, zweileiter } => {
-                LadenFehler::BincodeDeserialisieren { aktuell, mittelleiter, zweileiter }
-            },
-        }
-    }
-}
-
-impl From<input::Fehler> for LadenFehler {
-    fn from(fehler: input::Fehler) -> Self {
-        LadenFehler::Anschluss(fehler.into())
-    }
-}
-
-impl From<pcf8574::Fehler> for LadenFehler {
-    fn from(fehler: pcf8574::Fehler) -> Self {
-        LadenFehler::Anschluss(fehler.into())
-    }
-}
-
-impl From<pin::ReservierenFehler> for LadenFehler {
-    fn from(fehler: pin::ReservierenFehler) -> Self {
-        LadenFehler::Anschluss(fehler.into())
-    }
-}
-impl From<KeineIdVerfügbar> for LadenFehler {
-    fn from(fehler: KeineIdVerfügbar) -> Self {
-        LadenFehler::Anschluss(fehler.into())
-    }
-}
 
 impl GleiseDaten {
     /// Erzeuge eine Serialisierbare Repräsentation.
@@ -244,68 +146,6 @@ where
     )
 }
 
-/// Mapping von der Zahl aus der serialisierten Darstellung zur [`DefinitionId`].
-#[derive(Debug)]
-#[allow(clippy::allow_attributes, reason = "unfulfilled_lint_expectations")]
-#[allow(unfulfilled_lint_expectations, reason = "clippy::missing_docs_in_private_items")]
-#[expect(clippy::missing_docs_in_private_items, reason = "Namen sind aussagekräftig genug.")]
-pub(crate) struct DefinitionIdMaps {
-    geraden: HashMap<u32, DefinitionId<Gerade>>,
-    kurven: HashMap<u32, DefinitionId<Kurve>>,
-    weichen: HashMap<u32, DefinitionId<Weiche>>,
-    dreiwege_weichen: HashMap<u32, DefinitionId<DreiwegeWeiche>>,
-    kurven_weichen: HashMap<u32, DefinitionId<KurvenWeiche>>,
-    s_kurven_weichen: HashMap<u32, DefinitionId<SKurvenWeiche>>,
-    kreuzungen: HashMap<u32, DefinitionId<Kreuzung>>,
-}
-
-impl DefinitionIdMaps {
-    /// Erzeuge eine neue, leere [`DefinitionIdMaps`].
-    pub(crate) fn neu() -> DefinitionIdMaps {
-        DefinitionIdMaps {
-            geraden: HashMap::new(),
-            kurven: HashMap::new(),
-            weichen: HashMap::new(),
-            dreiwege_weichen: HashMap::new(),
-            kurven_weichen: HashMap::new(),
-            s_kurven_weichen: HashMap::new(),
-            kreuzungen: HashMap::new(),
-        }
-    }
-}
-
-/// Mapping von der Zahl aus der serialisierten Darstellung zur [`GleisId`].
-#[derive(Debug)]
-#[allow(clippy::allow_attributes, reason = "unfulfilled_lint_expectations")]
-#[allow(unfulfilled_lint_expectations, reason = "clippy::missing_docs_in_private_items")]
-#[expect(clippy::missing_docs_in_private_items, reason = "Namen sind aussagekräftig genug.")]
-pub(crate) struct IdMaps {
-    geraden: HashMap<u32, GleisId<Gerade>>,
-    kurven: HashMap<u32, GleisId<Kurve>>,
-    weichen: HashMap<u32, GleisId<Weiche>>,
-    dreiwege_weichen: HashMap<u32, GleisId<DreiwegeWeiche>>,
-    kurven_weichen: HashMap<u32, GleisId<KurvenWeiche>>,
-    s_kurven_weichen: HashMap<u32, GleisId<SKurvenWeiche>>,
-    kreuzungen: HashMap<u32, GleisId<Kreuzung>>,
-    definitionen: DefinitionIdMaps,
-}
-
-impl IdMaps {
-    /// Erzeuge eine neue, leere [`IdMaps`].
-    pub(crate) fn neu() -> IdMaps {
-        IdMaps {
-            geraden: HashMap::new(),
-            kurven: HashMap::new(),
-            weichen: HashMap::new(),
-            dreiwege_weichen: HashMap::new(),
-            kurven_weichen: HashMap::new(),
-            s_kurven_weichen: HashMap::new(),
-            kreuzungen: HashMap::new(),
-            definitionen: DefinitionIdMaps::neu(),
-        }
-    }
-}
-
 /// Reserviere alle benötigten Anschlüsse der gespeicherten Gleise.
 #[must_use]
 fn reserviere_gleise(
@@ -338,7 +178,7 @@ fn reserviere_gleise(
                     $anschlüsse,
                     laden_fehler,
                     &mut bekannte_ids.$gleise,
-                    &bekannte_ids.definitionen.$gleise,
+                    bekannte_ids.definitionen.$gleise(),
                 );
                 rstern_elemente.extend(neue_rstern_elemente);
             )*};
@@ -367,111 +207,6 @@ fn reserviere_gleise(
     };
 
     (daten, anschlüsse)
-}
-
-/// Der Leiter stimmt nicht mit dem Namen überein.
-#[derive(Debug, Clone, zugkontrolle_macros::From)]
-pub enum ZugtypDeserialisierenFehler {
-    /// Der Leiter des Zugtyps stimmt nicht mit dem Kommandozeilen-Argument überein.
-    FalscherLeiter(String),
-    /// Alle [`Ids`](crate::gleise::id::eindeutig::Id) wurden bereits verwendet.
-    /// Es ist aktuell keine eindeutige [`Id`](crate::gleise::id::eindeutig::Id) verfügbar.
-    KeineIdVerfügbar(KeineIdVerfügbar),
-}
-
-/// Erzeuge Maps mit [`DefinitionId`] für die Definitionen.
-macro_rules! erzeuge_zugtyp_maps {
-    ($id_maps: expr => $($gleise: ident : $typ: ty),* $(,)?) => {
-        $(
-        let ($gleise, ids) = $gleise
-            .into_iter()
-            .fold(
-                Ok((HashMap::new(), HashMap::new())),
-                |acc, (gespeicherte_id, definition)| -> Result<_, ZugtypDeserialisierenFehler> {
-                    if let Ok((mut gleise, mut ids)) = acc {
-                        let id = DefinitionId::<$typ>::neu()?;
-                        // gespeicherte_id ist eindeutig, da es der Schlüssel einer HashMap war
-                        let _ = ids.insert(gespeicherte_id, id.clone());
-                        // id ist eindeutig, da es von GleisId::neu garantiert wird
-                        let _ = gleise.insert(id, definition);
-                        Ok((gleise, ids))
-                    } else {
-                        acc
-                    }
-                }
-            )?;
-        $id_maps.$gleise = ids;
-        )*
-    };
-    ($($gleise: ident : $typ: ty | $expect_msg: literal),* $(,)?) => {$(
-        #[expect(unused_qualifications)]
-        let $gleise = $gleise
-            .into_iter()
-            .map(|definition| Ok((crate::gleise::id::DefinitionId::<$typ>::neu()?, definition)) )
-            .collect::<
-                Result<
-                    crate::zugtyp::DefinitionMap<$typ>,
-                    crate::gleise::daten::de_serialisieren::ZugtypDeserialisierenFehler
-                >
-            >().expect($expect_msg);
-    )*};
-}
-
-/// Erzeuge die Laufzeit-Darstellung für einen [`Zugtyp`].
-fn reserviere_zugtyp(
-    serialisiert: ZugtypSerialisiert,
-) -> Result<(Zugtyp, DefinitionIdMaps), ZugtypDeserialisierenFehler> {
-    let ZugtypSerialisiert {
-        name,
-        leiter,
-        spurweite,
-        geraden,
-        kurven,
-        weichen,
-        dreiwege_weichen,
-        kurven_weichen,
-        s_kurven_weichen,
-        kreuzungen,
-        pwm_frequenz,
-        verhältnis_fahrspannung_überspannung,
-        stopp_zeit,
-        umdrehen_zeit,
-        schalten_zeit,
-    } = serialisiert;
-    let leiter_variante =
-        LeiterVariante::try_from(leiter).map_err(ZugtypDeserialisierenFehler::FalscherLeiter)?;
-
-    let mut bekannte_ids = DefinitionIdMaps::neu();
-    erzeuge_zugtyp_maps!(
-        bekannte_ids =>
-        geraden: Gerade,
-        kurven: Kurve,
-        weichen: Weiche,
-        dreiwege_weichen: DreiwegeWeiche,
-        kurven_weichen: KurvenWeiche,
-        s_kurven_weichen: SKurvenWeiche,
-        kreuzungen: Kreuzung,
-    );
-
-    let zugtyp = Zugtyp {
-        name,
-        leiter: leiter_variante,
-        spurweite,
-        geraden,
-        kurven,
-        weichen,
-        dreiwege_weichen,
-        kurven_weichen,
-        s_kurven_weichen,
-        kreuzungen,
-        pwm_frequenz,
-        verhältnis_fahrspannung_überspannung,
-        stopp_zeit,
-        umdrehen_zeit,
-        schalten_zeit,
-    };
-
-    Ok((zugtyp, bekannte_ids))
 }
 
 impl Zustand {
@@ -510,89 +245,6 @@ impl Zustand {
     }
 }
 
-/// Ersetze die gespeicherten Verweise eines Plans durch die Ids der geladenen Steuerungen.
-struct IdÜbersetzer<'t> {
-    /// Die geladenen [`GleisIds`](GleisId).
-    ids: &'t IdMaps,
-    /// Die geladenen Geschwindigkeiten.
-    geschwindigkeiten: &'t HashMap<geschwindigkeit::Name, GeschwindigkeitStatus>,
-    /// Die geladenen Streckenabschnitte.
-    streckenabschnitte: &'t HashMap<
-        streckenabschnitt::Name,
-        (StreckenabschnittStatus, Option<geschwindigkeit::Name>),
-    >,
-}
-
-/// Erhalte die [`GleisId`] zur gespeicherten Id, oder einen [`UnbekannteReferenz`]-Fehler.
-fn finde_id<T: 'static>(
-    ids: &HashMap<zugkontrolle_id::Repräsentation, GleisId<T>>,
-    art: &'static str,
-    id: zugkontrolle_id::Repräsentation,
-) -> Result<GleisId<T>, UnbekannteReferenz> {
-    ids.get(&id).cloned().ok_or(UnbekannteReferenz::Gleis { art, id })
-}
-
-impl Übersetzen<SerialisiertIds, LaufzeitIds> for IdÜbersetzer<'_> {
-    type Fehler = UnbekannteReferenz;
-
-    fn geschwindigkeit(
-        &mut self,
-        geschwindigkeit: geschwindigkeit::Name,
-    ) -> Result<geschwindigkeit::Name, UnbekannteReferenz> {
-        if self.geschwindigkeiten.contains_key(&geschwindigkeit) {
-            Ok(geschwindigkeit)
-        } else {
-            Err(UnbekannteReferenz::Geschwindigkeit(geschwindigkeit))
-        }
-    }
-
-    fn streckenabschnitt(
-        &mut self,
-        streckenabschnitt: streckenabschnitt::Name,
-    ) -> Result<streckenabschnitt::Name, UnbekannteReferenz> {
-        if self.streckenabschnitte.contains_key(&streckenabschnitt) {
-            Ok(streckenabschnitt)
-        } else {
-            Err(UnbekannteReferenz::Streckenabschnitt(streckenabschnitt))
-        }
-    }
-
-    fn gerade_weiche(
-        &mut self,
-        weiche: <SerialisiertIds as plan::PlanIds>::GeradeWeiche,
-    ) -> Result<<LaufzeitIds as plan::PlanIds>::GeradeWeiche, UnbekannteReferenz> {
-        weiche.try_map(
-            |id| finde_id(&self.ids.weichen, "Weiche", id),
-            |id| finde_id(&self.ids.s_kurven_weichen, "SKurvenWeiche", id),
-            |id| finde_id(&self.ids.kreuzungen, "Kreuzung", id),
-        )
-    }
-
-    fn kurven_weiche(
-        &mut self,
-        weiche: zugkontrolle_id::Repräsentation,
-    ) -> Result<GleisId<KurvenWeiche>, UnbekannteReferenz> {
-        finde_id(&self.ids.kurven_weichen, "KurvenWeiche", weiche)
-    }
-
-    fn dreiwege_weiche(
-        &mut self,
-        weiche: zugkontrolle_id::Repräsentation,
-    ) -> Result<GleisId<DreiwegeWeiche>, UnbekannteReferenz> {
-        finde_id(&self.ids.dreiwege_weichen, "DreiwegeWeiche", weiche)
-    }
-
-    fn kontakt(
-        &mut self,
-        kontakt: <SerialisiertIds as plan::PlanIds>::Kontakt,
-    ) -> Result<<LaufzeitIds as plan::PlanIds>::Kontakt, UnbekannteReferenz> {
-        kontakt.try_map(
-            |id| finde_id(&self.ids.geraden, "Gerade", id),
-            |id| finde_id(&self.ids.kurven, "Kurve", id),
-        )
-    }
-}
-
 /// Erzeuge den Zustand aus den serialisierten Daten.
 fn reserviere_zustand(
     zustand_serialisiert: ZustandSerialisiert,
@@ -604,7 +256,7 @@ fn reserviere_zustand(
 
     let (zugtyp, bekannte_definition_ids) = reserviere_zugtyp(zugtyp)?;
 
-    let mut bekannte_ids = IdMaps { definitionen: bekannte_definition_ids, ..IdMaps::neu() };
+    let mut bekannte_ids = IdMaps { definitionen: bekannte_definition_ids, ..IdMaps::default() };
 
     let mut laden_fehler: Vec<LadenFehler> = Vec::new();
 
@@ -654,8 +306,8 @@ fn reserviere_zustand(
 }
 
 impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
-    /// Speicher alle Gleise, [`Streckenabschnitte`](streckenabschnitt::Streckenabschnitt),
-    /// [Geschwindigkeiten](geschwindigkeit::Geschwindigkeit) und den verwendeten [`Zugtyp`]
+    /// Speicher alle Gleise, [`Streckenabschnitte`](zugkontrolle_gleis::steuerung::streckenabschnitt::Streckenabschnitt),
+    /// [Geschwindigkeiten](zugkontrolle_gleis::steuerung::geschwindigkeit::Geschwindigkeit) und den verwendeten [`Zugtyp`]
     /// in einer Datei.
     ///
     /// ## Errors
@@ -668,8 +320,8 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
         Ok(())
     }
 
-    /// Lade Gleise, [`Streckenabschnitte`](streckenabschnitt::Streckenabschnitt),
-    /// [Geschwindigkeiten](geschwindigkeit::Geschwindigkeit) und den verwendeten [`Zugtyp`]
+    /// Lade Gleise, [`Streckenabschnitte`](zugkontrolle_gleis::steuerung::streckenabschnitt::Streckenabschnitt),
+    /// [Geschwindigkeiten](zugkontrolle_gleis::steuerung::geschwindigkeit::Geschwindigkeit) und den verwendeten [`Zugtyp`]
     /// aus einer Datei.
     ///
     /// ## Errors
@@ -760,8 +412,9 @@ mod test {
     };
     use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
 
-    use super::{LadenFehler, UnbekannteReferenz};
+    use super::LadenFehler;
     use crate::daten::Zustand;
+    use zugkontrolle_modell::zustand::de_serialisieren::UnbekannteReferenz;
 
     #[test]
     fn formatfehler_werden_als_ladefehler_übernommen() {

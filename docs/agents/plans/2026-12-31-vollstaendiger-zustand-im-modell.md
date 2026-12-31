@@ -138,6 +138,9 @@ Reiner Umbau ohne Verhaltensänderung.
   GUI-Sender; `Gleise` delegiert
   - [x] Ungenutzten GUI-Sender aus den Lade-Hilfsfunktionen entfernen
   - [x] Format-Erkennung und Migration vom GUI-Ladepfad trennen
+  - [x] Zugtyp-Rekonstruktion und Definitions-ID-Zuordnung ins Modell verschieben
+  - [x] Ladefehler und Referenzfehler ins Modell verschieben
+  - [x] Gleis-ID-Zuordnung und Planübersetzung ins Modell verschieben
 - [-] `zugkontrolle-gleise/src/zeichnen.rs`: Zeichen-Funktionen als freie Funktionen bzw.
   Extension-Trait; dafür nur die nötigen lesenden Zugriffe in `Anlage` öffentlich machen
   - [x] Zeichenlogik zunächst innerhalb des Gleise-Crates vom Zustand trennen
