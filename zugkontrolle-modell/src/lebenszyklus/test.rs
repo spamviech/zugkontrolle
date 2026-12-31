@@ -200,7 +200,7 @@ fn laden_ersetzt_hardware_und_gibt_alte_anschlüsse_frei() {
     let (empfänger, antwort) = Antwort::<LadenErgebnis>::neu();
     modell.try_send(Befehl::Laden { daten, antwort }).expect("Laden gesendet");
     let geladen = smol::block_on(empfänger.recv()).expect("Laden Antwort");
-    assert_eq!(geladen.fehler, Vec::<String>::new());
+    assert!(geladen.fehler.is_empty(), "{:?}", geladen.fehler);
     assert!(matches!(
         geladen.status.as_slice(),
         [Status::Streckenabschnitt { name, fließend: false }] if name.0 == "Geladen"
@@ -211,7 +211,7 @@ fn laden_ersetzt_hardware_und_gibt_alte_anschlüsse_frei() {
         .try_send(Befehl::Laden { daten: LadenDaten::default(), antwort: leeren_antwort })
         .expect("Leeren Zustand laden");
     let geleert = smol::block_on(leeren_empfänger.recv()).expect("Leeren Antwort");
-    assert_eq!(geleert.fehler, Vec::<String>::new());
+    assert!(geleert.fehler.is_empty(), "{:?}", geleert.fehler);
     assert_eq!(geleert.status, Vec::<Status>::new());
     let _pin_frei = lager.write().reserviere_pin(8).expect("Alter Anschluss wurde freigegeben");
 }

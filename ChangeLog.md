@@ -15,10 +15,14 @@
   - Die GUI führt nur eine Statuskopie und sendet Aktionen sowie Lebenszyklusbefehle an das Modell.
   - Geräte- und Planaktionen werden asynchron ausgeführt.
   - Kontakte und deren Lebenszyklus werden vom Modell verwaltet.
-- Korrigiere die Aktualisierung des GUI-Zustands bei fehlgeschlagenen Reservierungen.
-- Korrigiere Gleisaktionen und Richtungssteuerungen nach Änderungen am Modell-Thread.
 - Warte beim Entfernen von Gleisen auf laufende Weichen-Aufgaben.
 - Erzeuge Lizenzinformationen nur für das aktuelle Build-Ziel.
+
+### Fixes to new features
+
+- Korrigiere die Aktualisierung des GUI-Zustands bei fehlgeschlagenen Reservierungen.
+  - Beim Laden nicht reservierbare Steuerungen werden entfernt.
+- Korrigiere Gleisaktionen und Richtungssteuerungen nach Änderungen am Modell-Thread.
 
 ## 5.1.0
 

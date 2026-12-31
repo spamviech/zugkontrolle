@@ -181,6 +181,24 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
         self.zustand.steuerung_aktualisieren(gleis_steuerung)
     }
 
+    /// Entferne die Anschlüsse eines Gleises.
+    ///
+    /// ## Errors
+    ///
+    /// Es wurde kein zur [`GleisId`](crate::gleise::id::GleisId) gehörendes Gleis gefunden.
+    pub fn steuerung_entfernen(&mut self, gleis: AnyId) -> Result<(), GleisNichtGefunden> {
+        let ohne_steuerung = match gleis {
+            AnyId::Gerade(id) => AnyIdSteuerungSerialisiert::Gerade(id, None),
+            AnyId::Kurve(id) => AnyIdSteuerungSerialisiert::Kurve(id, None),
+            AnyId::Weiche(id) => AnyIdSteuerungSerialisiert::Weiche(id, None),
+            AnyId::DreiwegeWeiche(id) => AnyIdSteuerungSerialisiert::DreiwegeWeiche(id, None),
+            AnyId::KurvenWeiche(id) => AnyIdSteuerungSerialisiert::KurvenWeiche(id, None),
+            AnyId::SKurvenWeiche(id) => AnyIdSteuerungSerialisiert::SKurvenWeiche(id, None),
+            AnyId::Kreuzung(id) => AnyIdSteuerungSerialisiert::Kreuzung(id, None),
+        };
+        self.steuerung_kopie_aktualisieren(ohne_steuerung)
+    }
+
     /// Sind für ein Gleis Anschlüsse definiert?
     ///
     /// ## Errors

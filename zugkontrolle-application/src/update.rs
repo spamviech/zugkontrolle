@@ -7,6 +7,7 @@ use std::{
 
 use async_io::Timer;
 use iced::Task;
+use itertools::Itertools as _;
 use zugkontrolle_anschluss::{OutputSerialisiert, polarität::Fließend};
 use zugkontrolle_gleis::{
     id::{AnyDefinitionIdSteuerung, AnyId, AnyIdSteuerungSerialisiert, mit_any_id},
@@ -18,6 +19,7 @@ use zugkontrolle_gleis::{
     },
 };
 use zugkontrolle_gleise::nachricht::ZustandAktualisieren;
+use zugkontrolle_modell::{LadenFehlschlag, LadenSteuerung};
 use zugkontrolle_typen::{farbe::Farbe, klick_quelle::KlickQuelle, skalar::Skalar, vektor::Vektor};
 use zugkontrolle_widget::{auswahl::AuswahlZustand, bewegen::Bewegung, style::thema::Thema};
 
@@ -570,6 +572,24 @@ impl Zugkontrolle {
         )
     }
 
+    /// Entferne eine nicht reservierbare Steuerung aus der GUI-Kopie.
+    fn entferne_fehlgeschlagene_steuerung(&mut self, fehlschlag: &LadenFehlschlag) {
+        let LadenFehlschlag { steuerung, meldung: _ } = fehlschlag;
+        // Wurde die Steuerung zwischenzeitlich entfernt ist nichts mehr zu tun.
+        match steuerung {
+            LadenSteuerung::Geschwindigkeit(name) => {
+                let _ = self.gleise.geschwindigkeit_entfernen(name);
+            },
+            LadenSteuerung::Streckenabschnitt(name) => {
+                let _ = self.gleise.streckenabschnitt_entfernen(name);
+            },
+            LadenSteuerung::Gleis(id) => {
+                let _ = self.gleise.steuerung_entfernen(id.clone());
+            },
+        }
+        self.gleise.erzwinge_neuzeichnen();
+    }
+
     /// Übernehme die vom Modell gemeldeten Statuswerte nach dem Laden.
     pub fn laden_abgeschlossen(
         &mut self,
@@ -582,9 +602,16 @@ impl Zugkontrolle {
                     self.gleise.modell_ereignis(&zugkontrolle_modell::Ereignis::Status(status));
                 }
                 if !ergebnis.fehler.is_empty() {
+                    for fehlschlag in &ergebnis.fehler {
+                        self.entferne_fehlgeschlagene_steuerung(fehlschlag);
+                    }
                     self.aktualisiere_message_box(Some(MessageBox {
                         titel: format!("Fehler beim Laden von '{pfad}'."),
-                        nachricht: ergebnis.fehler.join("\n"),
+                        nachricht: ergebnis
+                            .fehler
+                            .into_iter()
+                            .map(|fehlschlag| fehlschlag.meldung)
+                            .join("\n"),
                     }));
                 }
             },

@@ -13,12 +13,12 @@ use super::{
     AktionMitIds, AktionsFehler, Anschlüsse, Antwort, AnyId, AnyIdSteuerungSerialisiert, Arc,
     AusführungsFehler, AusführungsId, Befehl, Debug, Einstellungen, Ereignis, Ergebnis, Fließend,
     Future, GeschwindigkeitBefehl, GeschwindigkeitName, GeschwindigkeitSerialisiert, HashMap,
-    Kontakt, KontaktBefehl, KontaktSerialisiert, LadenDaten, LadenErgebnis, Lager, Level,
-    LocalExecutor, MitRichtung, PlanMitIds, Rc, Registry, RegistryHandle, RegistryRequest,
-    Reserviere, RwLock, Sender, Serialisiere, Status, StreckenabschnittBefehl,
-    StreckenabschnittName, StreckenabschnittSerialisiert, Weiche, WeicheBefehl, WeicheSender,
-    WeicheSerialisiert, WeichenStatusRichtung, WeichenSteuerung, channel,
-    starte_geschwindigkeit_task, starte_kontakt_task, starte_streckenabschnitt_task,
+    Kontakt, KontaktBefehl, KontaktSerialisiert, LadenDaten, LadenErgebnis, LadenFehlschlag,
+    LadenSteuerung, Lager, Level, LocalExecutor, MitRichtung, PlanMitIds, Rc, Registry,
+    RegistryHandle, RegistryRequest, Reserviere, RwLock, Sender, Serialisiere, Status,
+    StreckenabschnittBefehl, StreckenabschnittName, StreckenabschnittSerialisiert, Weiche,
+    WeicheBefehl, WeicheSender, WeicheSerialisiert, WeichenStatusRichtung, WeichenSteuerung,
+    channel, starte_geschwindigkeit_task, starte_kontakt_task, starte_streckenabschnitt_task,
     starte_weiche_task,
 };
 use zugkontrolle_gleis::steuerung::kontakt::MitKontakt as _;
@@ -546,6 +546,7 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
 
     for (name, serialisiert) in daten.geschwindigkeiten {
         let (empfänger, geräte_antwort) = Antwort::neu();
+        let steuerung = LadenSteuerung::Geschwindigkeit(name.clone());
         geschwindigkeit_hinzufügen(
             name,
             serialisiert,
@@ -558,12 +559,16 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
         .await;
         match empfänger.recv().await {
             Ok(Ok(status)) => ergebnis.status.push(status),
-            Ok(Err(fehler)) => ergebnis.fehler.push(fehler),
-            Err(fehler) => ergebnis.fehler.push(format!("Antwort fehlgeschlagen: {fehler}")),
+            Ok(Err(meldung)) => ergebnis.fehler.push(LadenFehlschlag { steuerung, meldung }),
+            Err(fehler) => {
+                let meldung = format!("Antwort fehlgeschlagen: {fehler}");
+                ergebnis.fehler.push(LadenFehlschlag { steuerung, meldung });
+            },
         }
     }
     for (name, serialisiert, geschwindigkeit) in daten.streckenabschnitte {
         let (empfänger, geräte_antwort) = Antwort::neu();
+        let steuerung = LadenSteuerung::Streckenabschnitt(name.clone());
         streckenabschnitt_hinzufügen(
             name,
             serialisiert,
@@ -578,12 +583,16 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
         let _ = geschwindigkeit;
         match empfänger.recv().await {
             Ok(Ok(status)) => ergebnis.status.push(status),
-            Ok(Err(fehler)) => ergebnis.fehler.push(fehler),
-            Err(fehler) => ergebnis.fehler.push(format!("Antwort fehlgeschlagen: {fehler}")),
+            Ok(Err(meldung)) => ergebnis.fehler.push(LadenFehlschlag { steuerung, meldung }),
+            Err(fehler) => {
+                let meldung = format!("Antwort fehlgeschlagen: {fehler}");
+                ergebnis.fehler.push(LadenFehlschlag { steuerung, meldung });
+            },
         }
     }
     for gleis in daten.gleis_steuerungen {
         let (empfänger, geräte_antwort) = Antwort::neu();
+        let steuerung = LadenSteuerung::Gleis(gleis.id());
         gleis_steuerung_verarbeiten(
             gleis,
             geräte_antwort,
@@ -596,8 +605,11 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
         match empfänger.recv().await {
             Ok(Ok(Some(status))) => ergebnis.status.push(status),
             Ok(Ok(None)) => {},
-            Ok(Err(fehler)) => ergebnis.fehler.push(fehler),
-            Err(fehler) => ergebnis.fehler.push(format!("Antwort fehlgeschlagen: {fehler}")),
+            Ok(Err(meldung)) => ergebnis.fehler.push(LadenFehlschlag { steuerung, meldung }),
+            Err(fehler) => {
+                let meldung = format!("Antwort fehlgeschlagen: {fehler}");
+                ergebnis.fehler.push(LadenFehlschlag { steuerung, meldung });
+            },
         }
     }
     let _ = antwort.beantworten(ergebnis);

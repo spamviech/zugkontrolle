@@ -330,6 +330,7 @@ renderdoc
 repr
 repräsentation
 repräsentationen
+reservierbare
 richtung
 Rijs
 riscv

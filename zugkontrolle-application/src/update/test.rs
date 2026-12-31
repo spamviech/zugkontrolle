@@ -374,3 +374,33 @@ fn zugtyp_wechsel_nur_nach_erfolgreichem_speichern() {
     assert_eq!(app.zugtyp_wechsel, None);
     fs::remove_file(datei).expect("Datei gespeichert");
 }
+
+#[test]
+fn laden_entfernt_nicht_reservierbare_steuerungen() {
+    let mut app = anwendung();
+    let name = streckenabschnitt::Name("Abschnitt".to_owned());
+    let serialisiert = Streckenabschnitt::neu_serialisiert(
+        Farbe::default(),
+        OutputSerialisiert::Pin { pin: 7, polarität: Polarität::Normal },
+    );
+    let _bisher = app.gleise.streckenabschnitt_hinzufügen(
+        name.clone(),
+        StreckenabschnittStatus::neu(serialisiert, Fließend::Gesperrt),
+        None,
+    );
+
+    app.laden_abgeschlossen(
+        "test.zug",
+        Ok(zugkontrolle_modell::LadenErgebnis {
+            status: Vec::new(),
+            fehler: vec![LadenFehlschlag {
+                steuerung: LadenSteuerung::Streckenabschnitt(name.clone()),
+                meldung: "Pin belegt".to_owned(),
+            }],
+        }),
+    );
+
+    let _ = app.gleise.streckenabschnitt(&name).expect_err("entfernt");
+    let message_box = app.message_box.expect("Fehlermeldung");
+    assert!(message_box.nachricht.contains("Pin belegt"));
+}

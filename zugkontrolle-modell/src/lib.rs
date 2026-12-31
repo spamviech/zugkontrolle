@@ -202,7 +202,27 @@ pub struct LadenErgebnis {
     /// Erfolgreich reservierte Steuerungen und deren initiale Anzeigestatus.
     pub status: Vec<Status>,
     /// Fehler beim Reservieren einzelner Steuerungen.
-    pub fehler: Vec<String>,
+    pub fehler: Vec<LadenFehlschlag>,
+}
+
+/// Eine Steuerung, die beim Laden nicht reserviert werden konnte.
+#[derive(Debug)]
+pub struct LadenFehlschlag {
+    /// Die betroffene Steuerung.
+    pub steuerung: LadenSteuerung,
+    /// Beschreibung des Fehlers.
+    pub meldung: String,
+}
+
+/// Identifiziert eine beim Laden verwendete Steuerung.
+#[derive(Debug)]
+pub enum LadenSteuerung {
+    /// Eine Geschwindigkeit.
+    Geschwindigkeit(GeschwindigkeitName),
+    /// Ein Streckenabschnitt.
+    Streckenabschnitt(StreckenabschnittName),
+    /// Die Steuerung eines Gleises.
+    Gleis(AnyId),
 }
 
 /// Befehle an den Modell-Thread.
