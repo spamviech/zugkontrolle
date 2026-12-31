@@ -1,11 +1,24 @@
-//! Geometrische Grundlagen des Anlagenzustands.
+//! Daten und geometrische Grundlagen des Anlagenzustands.
 
+use std::{
+    any::{TypeId, type_name},
+    collections::HashMap,
+    fmt::Debug,
+};
+
+use nonempty::nonempty;
 use rstar::{
     RTree, RTreeObject as _,
     primitives::{GeomWithData, Rectangle},
 };
+use serde::{Deserialize, Serialize};
+use zugkontrolle_anschluss::{
+    Fehler, Lager,
+    de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
+};
 use zugkontrolle_gleis::{
-    id::{AnyGleisDefinitionId, AnyId, mit_any_id},
+    id::{AnyGleisDefinitionId, AnyId, DefinitionId, erzeuge_any_enum, mit_any_id},
+    steuerung::{aktualisieren::MitSteuerung, streckenabschnitt},
     zugtyp::Zugtyp,
 };
 use zugkontrolle_typen::{
@@ -17,6 +30,103 @@ use zugkontrolle_typen::{
     vektor::Vektor,
     verbindung::{self, Verbindung},
 };
+
+/// Definition, Steuerung und Position eines Gleises.
+#[derive(zugkontrolle_macros::Debug, zugkontrolle_macros::Clone)]
+#[zugkontrolle_debug(<T as MitSteuerung>::Steuerung: Debug)]
+#[zugkontrolle_clone(<T as MitSteuerung>::Steuerung: Clone)]
+#[zugkontrolle_clone(<T as MitSteuerung>::SelfUnit: Clone)]
+pub struct Gleis<T: MitSteuerung>
+where
+    <T as MitSteuerung>::SelfUnit: 'static,
+{
+    /// Die Definition des Gleises.
+    pub definition: DefinitionId<T>,
+    /// Die Steuerung des Gleises.
+    pub steuerung: <T as MitSteuerung>::Steuerung,
+    /// Die Position des Gleises auf der Anlage.
+    pub position: Position,
+    /// Der zugeordnete Streckenabschnitt.
+    pub streckenabschnitt: Option<streckenabschnitt::Name>,
+}
+
+erzeuge_any_enum! {
+    (pub) AnyGleis,
+    "Ein beliebiges Gleis.",
+    [Debug, Clone],
+    (Gleis<[]>),
+}
+
+/// Serialisierte Definition, Steuerung und Position eines Gleises.
+#[derive(zugkontrolle_macros::Debug, zugkontrolle_macros::Clone, Serialize, Deserialize)]
+#[zugkontrolle_debug(<T as MitSteuerung>::Serialisiert: Debug)]
+#[zugkontrolle_clone(<T as MitSteuerung>::Serialisiert: Clone)]
+#[serde(bound(
+    serialize = "T: MitSteuerung, <T as MitSteuerung>::Serialisiert: Serialize",
+    deserialize = "T: MitSteuerung, <T as MitSteuerung>::Serialisiert: Deserialize<'de>",
+))]
+pub struct GleisSerialisiert<T: MitSteuerung> {
+    /// Die gespeicherte Id der Definition.
+    pub definition: zugkontrolle_id::Repräsentation,
+    /// Die serialisierte Steuerung des Gleises.
+    pub steuerung: <T as MitSteuerung>::Serialisiert,
+    /// Die Position des Gleises auf der Anlage.
+    pub position: Position,
+    /// Der zugeordnete Streckenabschnitt.
+    pub streckenabschnitt: Option<streckenabschnitt::Name>,
+}
+
+impl<T: MitSteuerung> Serialisiere<GleisSerialisiert<T>> for Gleis<T> {
+    fn serialisiere(&self) -> GleisSerialisiert<T> {
+        GleisSerialisiert {
+            definition: self.definition.repräsentation(),
+            position: self.position.clone(),
+            steuerung: T::serialisiere_kopie(&self.steuerung),
+            streckenabschnitt: self.streckenabschnitt.clone(),
+        }
+    }
+
+    fn anschlüsse(self) -> Anschlüsse {
+        Anschlüsse::default()
+    }
+}
+
+impl<T: 'static + MitSteuerung> Reserviere<Gleis<T>> for GleisSerialisiert<T> {
+    type MoveArg = ();
+    type MutRefArg = ();
+    type RefArg = HashMap<zugkontrolle_id::Repräsentation, DefinitionId<T>>;
+
+    fn reserviere(
+        self,
+        _lager: &mut Lager,
+        anschlüsse: Anschlüsse,
+        _move_arg: Self::MoveArg,
+        ref_arg: &Self::RefArg,
+        _mut_ref_arg: &mut Self::MutRefArg,
+    ) -> Ergebnis<Gleis<T>> {
+        let GleisSerialisiert {
+            definition,
+            position,
+            steuerung: steuerung_serialisiert,
+            streckenabschnitt,
+        } = self;
+        let Some(id) = ref_arg.get(&definition) else {
+            return Ergebnis::Fehler {
+                fehler: nonempty![Fehler::UnbekannteGespeicherteDefinition {
+                    id: definition,
+                    type_id: TypeId::of::<T>(),
+                    type_name: type_name::<T>()
+                }],
+                anschlüsse,
+            };
+        };
+        let steuerung = T::kopie_von_serialisiert(&steuerung_serialisiert);
+        Ergebnis::Wert {
+            anschluss: Gleis { definition: id.clone(), position, steuerung, streckenabschnitt },
+            anschlüsse,
+        }
+    }
+}
 
 /// Ein Gleis mit seiner Position und dem zugehörigen umschließenden Rechteck.
 pub type RSternEintrag = GeomWithData<Rectangle<Vektor>, (AnyGleisDefinitionId, Position)>;
@@ -147,15 +257,121 @@ pub fn einraste_position<U: Zeichnen<Z>, Z>(
 
 #[cfg(test)]
 mod test {
+    use std::collections::HashMap;
+
+    use bincode_next::{
+        config::legacy,
+        serde::{decode_from_slice, encode_to_vec},
+    };
     use rstar::primitives::{GeomWithData, Rectangle};
-    use zugkontrolle_gleis::{id::AnyId, zugtyp::Zugtyp};
+    use serde::Serialize;
+    use zugkontrolle_anschluss::{
+        Fehler, Lager,
+        de_serialisieren::{Anschlüsse, Ergebnis, Reserviere as _, Serialisiere as _},
+    };
+    use zugkontrolle_argumente::I2cSettings;
+    use zugkontrolle_gleis::{
+        gerade::Gerade,
+        id::AnyId,
+        steuerung::{kontakt::KontaktSerialisiert, streckenabschnitt},
+        zugtyp::Zugtyp,
+    };
     use zugkontrolle_id::GleisId;
     use zugkontrolle_typen::{
         Zeichnen as _, canvas::Position, nachschlagen::Nachschlagen as _, skalar::Skalar,
         vektor::Vektor, winkel::Winkel,
     };
 
-    use crate::zustand::{RStern, einraste_position, überlappende_verbindungen};
+    use crate::zustand::{
+        Gleis, GleisSerialisiert, RStern, einraste_position, überlappende_verbindungen,
+    };
+
+    /// Vergleichsdarstellung mit der bisherigen Reihenfolge der gespeicherten Felder.
+    #[derive(Serialize)]
+    struct BisherigesGleis {
+        /// Gespeicherte Definitions-Id.
+        definition: zugkontrolle_id::Repräsentation,
+        /// Gespeicherte Kontaktsteuerung.
+        steuerung: Option<KontaktSerialisiert>,
+        /// Gespeicherte Position.
+        position: Position,
+        /// Zugeordneter Streckenabschnitt.
+        streckenabschnitt: Option<streckenabschnitt::Name>,
+    }
+
+    #[test]
+    fn gleis_serialisierung_behält_das_bisherige_format() {
+        let position =
+            Position { punkt: Vektor { x: Skalar(10.), y: Skalar(20.) }, winkel: Winkel(0.) };
+        let streckenabschnitt = Some(streckenabschnitt::Name("Abschnitt".to_owned()));
+        let neu = GleisSerialisiert::<Gerade> {
+            definition: 17,
+            steuerung: None,
+            position: position.clone(),
+            streckenabschnitt: streckenabschnitt.clone(),
+        };
+        let bisher =
+            BisherigesGleis { definition: 17, steuerung: None, position, streckenabschnitt };
+        let optionen = legacy().with_fixed_int_encoding();
+        let bisher_bytes =
+            encode_to_vec(&bisher, optionen).expect("Bisheriges Format serialisieren");
+        let neu_bytes = encode_to_vec(&neu, optionen).expect("Gleis serialisieren");
+        assert_eq!(neu_bytes, bisher_bytes);
+        let (gelesen, länge): (GleisSerialisiert<Gerade>, usize) =
+            decode_from_slice(&bisher_bytes, optionen).expect("Bisheriges Gleis lesen");
+        assert_eq!(länge, bisher_bytes.len());
+        assert_eq!(gelesen.definition, bisher.definition);
+        assert_eq!(gelesen.position, bisher.position);
+        assert_eq!(gelesen.streckenabschnitt, bisher.streckenabschnitt);
+        assert!(gelesen.steuerung.is_none());
+    }
+
+    #[test]
+    fn gleis_reservieren_übersetzt_definition_und_meldet_unbekannte_id() {
+        let einstellungen =
+            I2cSettings { i2c0_1: false, i2c3: false, i2c4: false, i2c5: false, i2c6: false };
+        let mut lager = Lager::neu(einstellungen).expect("Lager erstellen");
+        let zugtyp = Zugtyp::lego();
+        let definition = zugtyp.geraden.keys().next().expect("Lego-Gerade").clone();
+        let position =
+            Position { punkt: Vektor { x: Skalar(10.), y: Skalar(20.) }, winkel: Winkel(0.) };
+        let original = Gleis::<Gerade> {
+            definition: definition.clone(),
+            steuerung: None,
+            position: position.clone(),
+            streckenabschnitt: Some(streckenabschnitt::Name("Abschnitt".to_owned())),
+        };
+        let serialisiert = original.serialisiere();
+        let bekannte = [(serialisiert.definition, definition.clone())].into_iter().collect();
+        let geladen = serialisiert.clone().reserviere(
+            &mut lager,
+            Anschlüsse::default(),
+            (),
+            &bekannte,
+            &mut (),
+        );
+        assert!(matches!(&geladen, Ergebnis::Wert { anschluss: _, anschlüsse: _ }));
+        if let Ergebnis::Wert { anschluss, anschlüsse: _ } = geladen {
+            assert_eq!(anschluss.definition, definition);
+            assert_eq!(anschluss.position, position);
+            assert_eq!(anschluss.streckenabschnitt, original.streckenabschnitt);
+            assert!(anschluss.steuerung.is_none());
+        }
+        let unbekannt = serialisiert.reserviere(
+            &mut lager,
+            Anschlüsse::default(),
+            (),
+            &HashMap::new(),
+            &mut (),
+        );
+        assert!(matches!(
+            unbekannt,
+            Ergebnis::Fehler { fehler, anschlüsse: _ }
+                if matches!(fehler.head, Fehler::UnbekannteGespeicherteDefinition {
+                    id: _, type_id: _, type_name: _,
+                })
+        ));
+    }
 
     #[test]
     fn verbindungen_berücksichtigen_eigene_und_gehaltene_gleise() {

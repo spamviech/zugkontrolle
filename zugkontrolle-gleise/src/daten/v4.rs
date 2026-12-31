@@ -8,7 +8,6 @@ use zugkontrolle_gleis::{
     kreuzung::{Kreuzung, KreuzungUnit},
     kurve::{Kurve, KurveUnit},
     steuerung::{
-        aktualisieren::MitSteuerung,
         geschwindigkeit::{Mittelleiter, Zweileiter},
         streckenabschnitt::{self, StreckenabschnittSerialisiert},
     },
@@ -19,7 +18,8 @@ use zugkontrolle_gleis::{
         s_kurve::{SKurvenWeiche, SKurvenWeicheUnit},
     },
 };
-use zugkontrolle_typen::{canvas::Position, mm::Spurweite};
+use zugkontrolle_modell::zustand;
+use zugkontrolle_typen::mm::Spurweite;
 use zugkontrolle_util::eingeschränkt::NichtNegativ;
 
 use crate::daten::{
@@ -73,24 +73,8 @@ pub(crate) struct ZustandSerialisiert<L: Leiter, S> {
 /// Eine Map aller Gleise eines Typs, ansprechbar über ihrer Id.
 type GleisMapSerialisiert<T> = HashMap<zugkontrolle_id::Repräsentation, GleisSerialisiert<T>>;
 
-/// Definition und Position eines Gleises.
-#[derive(zugkontrolle_macros::Debug, zugkontrolle_macros::Clone, Serialize, Deserialize)]
-#[zugkontrolle_debug(<T as MitSteuerung>::Serialisiert: Debug)]
-#[zugkontrolle_clone(<T as MitSteuerung>::Serialisiert: Clone)]
-#[serde(bound(
-    serialize = "T: MitSteuerung, <T as MitSteuerung>::Serialisiert: Serialize",
-    deserialize = "T: MitSteuerung, <T as MitSteuerung>::Serialisiert: Deserialize<'de>",
-))]
-pub struct GleisSerialisiert<T: MitSteuerung> {
-    /// Die [`Zeichnen`]-Definition des Gleises.
-    pub definition: zugkontrolle_id::Repräsentation,
-    /// Die [`Anschlüsse`](anschluss::Anschluss) des Gleises.
-    pub steuerung: <T as MitSteuerung>::Serialisiert,
-    /// Die Position des Gleises auf dem [`Canvas`](iced::widget::canvas::Canvas).
-    pub position: Position,
-    /// Der [`Streckenabschnitt`] des Gleises.
-    pub streckenabschnitt: Option<streckenabschnitt::Name>,
-}
+/// Serialisierte Definition und Position eines Gleises.
+pub type GleisSerialisiert<T> = zustand::GleisSerialisiert<T>;
 
 /// Serialisierbare Darstellung aller Gleise, wie sie in Version 4 verwendet wird.
 #[derive(Debug, Serialize, Deserialize)]

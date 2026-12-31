@@ -111,6 +111,8 @@ Reiner Umbau ohne Verhaltensänderung.
 - [-] `zugkontrolle-modell/src/zustand.rs`: `Zustand` (als `Anlage`), `Gleis`, `GleiseDaten`,
   Geometrie und Fehlertypen aus `daten.rs` verschieben
   - [x] RStern und Einrastgeometrie ins Modell verschieben
+  - [x] Gleis-Datentyp und serialisierte Darstellung ins Modell verschieben
+  - [x] `AnyGleis` ins Modell verschieben
 - [ ] `zugkontrolle-modell/src/zustand/`: `de_serialisieren`, `v2`, `v3`, `v4`, `v6` samt Tests
   verschieben
 - [ ] `de_serialisieren.rs`: `speichern`/`laden` als Methoden von `Anlage` ohne `Gleise` und

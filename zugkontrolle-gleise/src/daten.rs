@@ -1,26 +1,19 @@
 //! Struktur zum Speichern aller Gleise.
 
 use std::{
-    any::{TypeId, type_name},
     collections::hash_map::HashMap,
     fmt::{self, Debug, Display, Formatter},
 };
 
 use log::error;
-use nonempty::nonempty;
 use rstar::primitives::{GeomWithData, Rectangle};
 use thiserror::Error;
-use zugkontrolle_anschluss::{
-    Fehler, Lager,
-    de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
-    level::Level,
-    polarität::Fließend,
-};
+use zugkontrolle_anschluss::{level::Level, polarität::Fließend};
 use zugkontrolle_gleis::{
     gerade::Gerade,
     id::{
         AnyDefinitionId, AnyDefinitionIdSteuerung, AnyGleisDefinitionId, AnyId, AnyIdSteuerung,
-        AnyIdSteuerungSerialisiert, DefinitionId, erzeuge_any_enum, mit_any_id,
+        AnyIdSteuerungSerialisiert, mit_any_id,
     },
     kreuzung::Kreuzung,
     kurve::Kurve,
@@ -44,13 +37,12 @@ use zugkontrolle_gleis::{
 use zugkontrolle_id::{GleisId, eindeutig::KeineIdVerfügbar};
 use zugkontrolle_modell::{
     Ereignis, LadenDaten, Status,
-    zustand::{RStern, RSternEintrag, einraste_position},
+    zustand::{self, RStern, RSternEintrag, einraste_position},
 };
 use zugkontrolle_typen::{
     Innerhalb, Zeichnen as _, canvas::Position, skalar::Skalar, vektor::Vektor, winkel::Winkel,
 };
 
-use self::v4::GleisSerialisiert;
 pub mod de_serialisieren;
 pub mod v2;
 pub mod v3;
@@ -59,88 +51,10 @@ pub mod v6;
 pub mod zeichnen;
 
 /// Definition und Position eines Gleises.
-#[derive(zugkontrolle_macros::Debug, zugkontrolle_macros::Clone)]
-#[zugkontrolle_debug(<T as MitSteuerung>::Steuerung: Debug)]
-#[zugkontrolle_clone(<T as MitSteuerung>::Steuerung: Clone)]
-#[zugkontrolle_clone(<T as MitSteuerung>::SelfUnit: Clone)]
-pub struct Gleis<T: MitSteuerung>
-where
-    <T as MitSteuerung>::SelfUnit: 'static,
-{
-    /// Die [`Zeichnen`](zugkontrolle_typen::Zeichnen)-Definition des Gleises.
-    pub definition: DefinitionId<T>,
-    /// Die [`Anschlüsse`](anschluss::Anschluss) des Gleises.
-    pub steuerung: <T as MitSteuerung>::Steuerung,
-    /// Die Position des Gleises auf dem [`Canvas`](iced::widget::canvas::Canvas).
-    pub position: Position,
-    /// Der [`Streckenabschnitt`] des Gleises.
-    pub streckenabschnitt: Option<streckenabschnitt::Name>,
-}
+pub type Gleis<T> = zustand::Gleis<T>;
 
-erzeuge_any_enum! {
-    (pub) AnyGleis,
-    "Ein beliebiges Gleis.",
-    [Debug, Clone],
-    (Gleis<[]>),
-}
-
-impl<T> Serialisiere<GleisSerialisiert<T>> for Gleis<T>
-where
-    T: MitSteuerung,
-{
-    fn serialisiere(&self) -> GleisSerialisiert<T> {
-        GleisSerialisiert {
-            definition: self.definition.repräsentation(),
-            position: self.position.clone(),
-            steuerung: T::serialisiere_kopie(&self.steuerung),
-            streckenabschnitt: self.streckenabschnitt.clone(),
-        }
-    }
-
-    fn anschlüsse(self) -> Anschlüsse {
-        Anschlüsse::default()
-    }
-}
-
-impl<T> Reserviere<Gleis<T>> for GleisSerialisiert<T>
-where
-    T: 'static + MitSteuerung,
-{
-    type MoveArg = ();
-    type MutRefArg = ();
-    type RefArg = HashMap<zugkontrolle_id::Repräsentation, DefinitionId<T>>;
-
-    fn reserviere(
-        self,
-        _lager: &mut Lager,
-        anschlüsse: Anschlüsse,
-        _move_arg: Self::MoveArg,
-        ref_arg: &Self::RefArg,
-        _mut_ref_arg: &mut Self::MutRefArg,
-    ) -> Ergebnis<Gleis<T>> {
-        let GleisSerialisiert {
-            definition,
-            position,
-            steuerung: steuerung_serialisiert,
-            streckenabschnitt,
-        } = self;
-        let Some(id) = ref_arg.get(&definition) else {
-            return Ergebnis::Fehler {
-                fehler: nonempty![Fehler::UnbekannteGespeicherteDefinition {
-                    id: definition,
-                    type_id: TypeId::of::<T>(),
-                    type_name: type_name::<T>()
-                }],
-                anschlüsse,
-            };
-        };
-        let steuerung = T::kopie_von_serialisiert(&steuerung_serialisiert);
-        Ergebnis::Wert {
-            anschluss: Gleis { definition: id.clone(), position, steuerung, streckenabschnitt },
-            anschlüsse,
-        }
-    }
-}
+/// Ein beliebiges Gleis.
+pub type AnyGleis = zustand::AnyGleis;
 
 /// Streckenabschnitte und ihre GUI-Statuskopien.
 pub(crate) type StreckenabschnittMap =
