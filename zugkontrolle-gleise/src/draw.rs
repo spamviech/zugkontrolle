@@ -16,7 +16,9 @@ use zugkontrolle_typen::{
 };
 
 use crate::{
-    Gleise, ModusDaten, knopf,
+    Gleise, ModusDaten,
+    daten::zeichnen::ZeichneZustand as _,
+    knopf,
     nachricht::{Gehalten, Nachricht},
 };
 

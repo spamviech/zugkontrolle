@@ -36,6 +36,7 @@ Zugkontrolle ist eine Rust-/Iced-Anwendung zur Steuerung einer Modelleisenbahn �
 - Keine neuen Lint-Unterdrückungen einführen, außer die Begründung ist klar und eine entsprechende Unterdrückung ist lokal möglich.
 - Bei Fehlern projekttypische Ergebnis-/Fehlerstrukturen verwenden und keine unnötigen `unwrap`/`expect`-Aufrufe ergänzen.
 - Tests gehören bei bestehenden Modulen in das lokale `mod test`.
+- Mit Ausnahme von Test-Modulen sind module normalerweise public `pub mod`.
 - Verwende für neue Module nur ein `#[path = ... ]` wenn absolut notwendig,
     z.B. wegen unicode Zeichen im Modul-Namen.
 - Bevorzuge `use crate::...` zu `super::...` imports.

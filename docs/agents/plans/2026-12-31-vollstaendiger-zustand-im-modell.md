@@ -115,8 +115,10 @@ Reiner Umbau ohne Verhaltensänderung.
   verschieben
 - [ ] `de_serialisieren.rs`: `speichern`/`laden` als Methoden von `Anlage` ohne `Gleise` und
   GUI-Sender; `Gleise` delegiert
-- [ ] `zugkontrolle-gleise/src/zeichnen.rs`: Zeichen-Funktionen als freie Funktionen bzw.
+- [-] `zugkontrolle-gleise/src/zeichnen.rs`: Zeichen-Funktionen als freie Funktionen bzw.
   Extension-Trait; dafür nur die nötigen lesenden Zugriffe in `Anlage` öffentlich machen
+  - [x] Zeichenlogik zunächst innerhalb des Gleise-Crates vom Zustand trennen
+  - [x] Zeichenmethode für den Zustand als lokalen Extension-Trait bereitstellen
 - [ ] `AGENTS.md`: Repository-Aufbau und Pfad der Serialisierung anpassen
 
 **Automated Verification**:
