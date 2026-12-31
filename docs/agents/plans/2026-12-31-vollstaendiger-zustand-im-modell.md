@@ -171,7 +171,9 @@ mit `Befehl::Laden`.
 - [-] `lebenszyklus.rs`: serieller Änderungs-Task; Status der Geräte-Tasks erst in die `Anlage`
   übernehmen, dann weiterleiten
   - [x] Lebenszyklusbefehle FIFO in eigenem Task ausführen
-- [ ] `lebenszyklus.rs`: Zuordnung speichern; Entfernen löst Zuordnungen und Gleis-Verweise
+- [-] `lebenszyklus.rs`: Zuordnung speichern; Entfernen löst Zuordnungen und Gleis-Verweise
+  - [x] Gemeinsame Entfernungs-Deltas auf Zuordnungen und Gleis-Verweise testen
+  - [x] Fehlgeschlagene Entfernungs-Deltas verändern keine bestehenden Verweise
 - [ ] `application/src/update.rs`: `*_hinzufügen`/`*_entfernen` senden nur noch Befehle; die
   `…Abgeschlossen`-Nachrichten entfallen
 - [ ] `application`: Erfolgs-/Ersetzt-Meldungen und `aktualisiere_auswahlzustand` aus dem Delta
