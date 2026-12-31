@@ -899,6 +899,7 @@ where
 mod test {
     use std::{
         collections::HashMap,
+        path::Path,
         sync::{Mutex, MutexGuard, PoisonError},
         time::Duration,
     };
@@ -1200,5 +1201,53 @@ mod test {
             "{fehler:?}"
         );
         assert!(zustand.pläne.is_empty(), "Plan mit unbekannter Referenz wird übersprungen.");
+    }
+
+    #[test]
+    fn beispiel_zug_dateien_lassen_sich_deserialisieren() {
+        use std::fs;
+
+        use zugkontrolle_gleis::steuerung::geschwindigkeit::{
+            Mittelleiter, Zweileiter, ZweileiterSerialisiert,
+        };
+
+        fn deserialisiere(slice: &[u8]) -> Result<(), String> {
+            if super::deserialize::<ZustandSerialisiert>(slice).is_ok() {
+                return Ok(());
+            }
+            let mut id_fehler = Vec::new();
+            if let Ok(zustand) = super::deserialisiere_v4::<Mittelleiter, MittelleiterSerialisiert>(
+                slice,
+                &mut id_fehler,
+            ) {
+                return ZustandSerialisiert::try_from(zustand)
+                    .map(|_zustand| ())
+                    .map_err(|fehler| format!("Fehler bei der Migration: {fehler:?}"));
+            }
+            id_fehler.clear();
+            if let Ok(zustand) = super::deserialisiere_v4::<Zweileiter, ZweileiterSerialisiert>(
+                slice,
+                &mut id_fehler,
+            ) {
+                return ZustandSerialisiert::try_from(zustand)
+                    .map(|_zustand| ())
+                    .map_err(|fehler| format!("Fehler bei der Migration: {fehler:?}"));
+            }
+            Err("Datei entspricht keinem unterstützten Speicherformat".to_owned())
+        }
+
+        let beispiel_pfad = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/daten/test-data");
+        let einträge = fs::read_dir(&beispiel_pfad).expect("Beispielverzeichnis lesbar");
+        let mut anzahl: usize = 0;
+        for eintrag in einträge {
+            let pfad = eintrag.expect("Verzeichniseintrag lesbar").path();
+            if pfad.extension().is_some_and(|endung| endung == "zug") {
+                let bytes = fs::read(&pfad).expect("Beispiel-Zustandsdatei lesbar");
+                let ergebnis = deserialisiere(&bytes);
+                assert!(ergebnis.is_ok(), "{}: {ergebnis:?}", pfad.display());
+                anzahl = anzahl.saturating_add(1);
+            }
+        }
+        assert_eq!(anzahl, 5, "Die Testdaten für v2, v3, v4, v6 und v6-Lego werden erwartet.");
     }
 }

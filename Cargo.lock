@@ -4474,15 +4474,21 @@ dependencies = [
 name = "zugkontrolle-modell"
 version = "1.0.0"
 dependencies = [
+ "associated_list",
+ "bincode-next",
  "either",
  "log",
  "nonempty",
  "parking_lot 0.13.0",
+ "rstar",
+ "serde",
  "smol",
+ "thiserror 2.0.21",
  "zugkontrolle-anschluss",
  "zugkontrolle-argumente",
  "zugkontrolle-gleis",
  "zugkontrolle-id",
+ "zugkontrolle-macros",
  "zugkontrolle-typen",
  "zugkontrolle-util",
 ]

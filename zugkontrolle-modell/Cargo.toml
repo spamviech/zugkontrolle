@@ -20,6 +20,12 @@ parking_lot.workspace = true
 smol.workspace = true
 zugkontrolle-typen.workspace = true
 zugkontrolle-util.workspace = true
+associated_list.workspace = true
+bincode-next.workspace = true
+rstar.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+zugkontrolle-macros.workspace = true
 
 [dev-dependencies]
 zugkontrolle-argumente.workspace = true

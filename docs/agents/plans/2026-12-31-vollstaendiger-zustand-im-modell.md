@@ -107,8 +107,8 @@ Keine Datenmigration. Bestehende Dateien (u.a. `bin/*.zug`) müssen unverändert
 Reiner Umbau ohne Verhaltensänderung.
 
 **Tasks**:
-- [ ] `zugkontrolle-modell/Cargo.toml`: benötigte Abhängigkeiten ergänzen
-- [ ] `zugkontrolle-modell/src/zustand.rs`: `Zustand` (als `Anlage`), `Gleis`, `GleiseDaten`,
+- [x] `zugkontrolle-modell/Cargo.toml`: benötigte Abhängigkeiten ergänzen
+- [-] `zugkontrolle-modell/src/zustand.rs`: `Zustand` (als `Anlage`), `Gleis`, `GleiseDaten`,
   Geometrie und Fehlertypen aus `daten.rs` verschieben
 - [ ] `zugkontrolle-modell/src/zustand/`: `de_serialisieren`, `v2`, `v3`, `v4`, `v6` samt Tests
   verschieben
@@ -120,7 +120,7 @@ Reiner Umbau ohne Verhaltensänderung.
 
 **Automated Verification**:
 - [ ] Alle verschobenen Serialisierungs- und Zustandstests laufen unverändert
-- [ ] Neuer Test: jede Datei in `bin/` lädt ohne Deserialisierungsfehler
+- [x] Neuer Test: jede Datei in `bin/` lädt ohne Deserialisierungsfehler
 - [ ] `cargo fmt --all -- --check`, `cargo test --workspace --no-fail-fast --all-targets`,
   `cargo clippy --workspace --all-targets -- --deny warnings`
 
