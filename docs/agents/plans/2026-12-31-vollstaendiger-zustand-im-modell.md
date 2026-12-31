@@ -122,8 +122,10 @@ Reiner Umbau ohne Verhaltensänderung.
   - [x] v3-Geraden und -Kurven ins Modell verschieben
   - [x] v3-Weichen und zugehörigen historischen Namen ins Modell verschieben
   - [x] v3-Kreuzungen und historische Kreuzungsvariante ins Modell verschieben
-- [ ] `de_serialisieren.rs`: `speichern`/`laden` als Methoden von `Anlage` ohne `Gleise` und
+- [-] `de_serialisieren.rs`: `speichern`/`laden` als Methoden von `Anlage` ohne `Gleise` und
   GUI-Sender; `Gleise` delegiert
+  - [x] Ungenutzten GUI-Sender aus den Lade-Hilfsfunktionen entfernen
+  - [x] Format-Erkennung und Migration vom GUI-Ladepfad trennen
 - [-] `zugkontrolle-gleise/src/zeichnen.rs`: Zeichen-Funktionen als freie Funktionen bzw.
   Extension-Trait; dafür nur die nötigen lesenden Zugriffe in `Anlage` öffentlich machen
   - [x] Zeichenlogik zunächst innerhalb des Gleise-Crates vom Zustand trennen

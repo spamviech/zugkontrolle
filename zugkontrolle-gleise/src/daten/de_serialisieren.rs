@@ -14,7 +14,6 @@ use bincode_next::{
 use nonempty::NonEmpty;
 use rstar::primitives::{GeomWithData, Rectangle};
 use serde::{Deserialize, de::DeserializeOwned};
-use smol::channel::Sender;
 use zugkontrolle_anschluss::{
     Lager,
     de_serialisieren::{Anschlüsse, Ergebnis, Reserviere, Serialisiere},
@@ -28,7 +27,7 @@ use zugkontrolle_gleis::{
     kreuzung::Kreuzung,
     kurve::Kurve,
     steuerung::{
-        aktualisieren::{Aktualisieren, MitSteuerung},
+        aktualisieren::MitSteuerung,
         geschwindigkeit::{
             self, LeiterVariante, Mittelleiter, MittelleiterSerialisiert, Zweileiter,
             ZweileiterSerialisiert,
@@ -336,18 +335,14 @@ impl IdMaps {
 impl GleiseDatenSerialisiert {
     /// Reserviere alle benötigten Anschlüsse.
     #[must_use]
-    fn reserviere<Nachricht>(
+    fn reserviere(
         self,
         zugtyp: &Zugtyp,
         lager: &mut Lager,
         anschlüsse: Anschlüsse,
         bekannte_ids: &mut IdMaps,
         laden_fehler: &mut Vec<LadenFehler>,
-        _sender: &Sender<Nachricht>,
-    ) -> (GleiseDaten, Anschlüsse)
-    where
-        Nachricht: 'static + From<Aktualisieren> + Send,
-    {
+    ) -> (GleiseDaten, Anschlüsse) {
         let GleiseDatenSerialisiert {
             geraden,
             kurven,
@@ -684,11 +679,10 @@ impl Übersetzen<SerialisiertIds, LaufzeitIds> for IdÜbersetzer<'_> {
 
 impl ZustandSerialisiert {
     /// Reserviere alle benötigten Anschlüsse.
-    fn reserviere<Nachricht: 'static + From<Aktualisieren> + Send>(
+    fn reserviere(
         self,
         lager: &mut Lager,
         anschlüsse: Anschlüsse,
-        sender: &Sender<Nachricht>,
     ) -> Result<(Zustand, Vec<LadenFehler>), ZugtypDeserialisierenFehler> {
         let ZustandSerialisiert { zugtyp, geschwindigkeiten, streckenabschnitte, gleise, pläne } =
             self;
@@ -715,14 +709,8 @@ impl ZustandSerialisiert {
                 )
             })
             .collect::<HashMap<_, _>>();
-        let (gleise, _anschlüsse) = gleise.reserviere(
-            &zugtyp,
-            lager,
-            anschlüsse,
-            &mut bekannte_ids,
-            &mut laden_fehler,
-            sender,
-        );
+        let (gleise, _anschlüsse) =
+            gleise.reserviere(&zugtyp, lager, anschlüsse, &mut bekannte_ids, &mut laden_fehler);
         let mut übersetzer = IdÜbersetzer {
             ids: &bekannte_ids,
             geschwindigkeiten: &geschwindigkeiten,
@@ -782,10 +770,7 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
         &mut self,
         lager: &mut Lager,
         pfad: impl AsRef<Path>,
-    ) -> Result<(), NonEmpty<LadenFehler>>
-    where
-        AktualisierenNachricht: 'static + From<Aktualisieren> + Send,
-    {
+    ) -> Result<(), NonEmpty<LadenFehler>> {
         // aktuellen Zustand zurücksetzen, bisherige Anschlüsse sammeln
         self.erzwinge_neuzeichnen();
         let anschlüsse = Anschlüsse::default();
@@ -794,38 +779,12 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
 
         // lese & parse Datei
         let content = fs::read(pfad).map_err(|fehler| NonEmpty::singleton(fehler.into()))?;
-        let slice = content.as_slice();
-        let mut id_fehler = Vec::new();
-        let zustand_serialisiert: ZustandSerialisiert = deserialize(slice)
-            .or_else(
-                #[expect(clippy::result_large_err, reason = "Viele Fehlerquellen.")]
-                |aktuell| match deserialisiere_v4::<Mittelleiter, MittelleiterSerialisiert>(
-                    slice,
-                    &mut id_fehler,
-                ) {
-                    Ok(mittelleiter) => ZustandSerialisiert::try_from(mittelleiter)
-                        .map_err(LadenFehler::PlanKonvertieren),
-                    Err(mittelleiter) => {
-                        match deserialisiere_v4::<Zweileiter, ZweileiterSerialisiert>(
-                            slice,
-                            &mut id_fehler,
-                        ) {
-                            Ok(zweileiter) => ZustandSerialisiert::try_from(zweileiter)
-                                .map_err(LadenFehler::PlanKonvertieren),
-                            Err(zweileiter) => Err(LadenFehler::BincodeDeserialisieren {
-                                aktuell,
-                                mittelleiter,
-                                zweileiter,
-                            }),
-                        }
-                    },
-                },
-            )
-            .map_err(NonEmpty::singleton)?;
+        let (zustand_serialisiert, id_fehler) =
+            deserialisiere_zustand(&content).map_err(NonEmpty::singleton)?;
 
         // reserviere Anschlüsse
         let (zustand, reservieren_fehler) = zustand_serialisiert
-            .reserviere(lager, anschlüsse, &self.sender)
+            .reserviere(lager, anschlüsse)
             .map_err(|fehler| NonEmpty::singleton(LadenFehler::from(fehler)))?;
         self.zustand = zustand;
         if let Some(non_empty) = NonEmpty::collect(
@@ -836,6 +795,37 @@ impl<AktualisierenNachricht> Gleise<AktualisierenNachricht> {
             Ok(())
         }
     }
+}
+
+/// Deserialisiere einen gespeicherten Zustand und migriere ältere Formate.
+fn deserialisiere_zustand(
+    slice: &[u8],
+) -> Result<(ZustandSerialisiert, Vec<KeineIdVerfügbar>), LadenFehler> {
+    let mut id_fehler = Vec::new();
+    let zustand = deserialize(slice).or_else(
+        #[expect(clippy::result_large_err, reason = "Viele Fehlerquellen.")]
+        |aktuell| match deserialisiere_v4::<Mittelleiter, MittelleiterSerialisiert>(
+            slice,
+            &mut id_fehler,
+        ) {
+            Ok(mittelleiter) => {
+                ZustandSerialisiert::try_from(mittelleiter).map_err(LadenFehler::PlanKonvertieren)
+            },
+            Err(mittelleiter) => {
+                match deserialisiere_v4::<Zweileiter, ZweileiterSerialisiert>(slice, &mut id_fehler)
+                {
+                    Ok(zweileiter) => ZustandSerialisiert::try_from(zweileiter)
+                        .map_err(LadenFehler::PlanKonvertieren),
+                    Err(zweileiter) => Err(LadenFehler::BincodeDeserialisieren {
+                        aktuell,
+                        mittelleiter,
+                        zweileiter,
+                    }),
+                }
+            },
+        },
+    )?;
+    Ok((zustand, id_fehler))
 }
 
 /// Deserialisiere einen beliebigen Typ aus einem slice.
@@ -906,7 +896,6 @@ mod test {
     };
 
     use nonempty::NonEmpty;
-    use smol::channel::{self, Sender};
     use zugkontrolle_anschluss::{
         InputSerialisiert, Lager, OutputSerialisiert,
         de_serialisieren::Anschlüsse,
@@ -919,7 +908,6 @@ mod test {
         gerade::GeradeUnit,
         id::AnyIdSteuerungSerialisiert,
         steuerung::{
-            aktualisieren::Aktualisieren,
             geschwindigkeit::{self, GeschwindigkeitSerialisiert, MittelleiterSerialisiert},
             kontakt::{self, KontaktSerialisiert},
             plan::{
@@ -946,16 +934,6 @@ mod test {
         v4::GleiseDatenSerialisiert,
         v6::{ZugtypSerialisiert, ZustandSerialisiert},
     };
-
-    /// Eine Nachricht, die nur das Aktualisieren des Zustands signalisiert.
-    #[derive(Debug)]
-    struct TestNachricht;
-
-    impl From<Aktualisieren> for TestNachricht {
-        fn from(_aktualisieren: Aktualisieren) -> Self {
-            TestNachricht
-        }
-    }
 
     /// Der Name der Geschwindigkeit im Test-Zustand.
     fn geschwindigkeit_name() -> geschwindigkeit::Name {
@@ -1078,20 +1056,14 @@ mod test {
     }
 
     /// Lade einen [`ZustandSerialisiert`].
-    fn lade(
-        serialisiert: ZustandSerialisiert,
-        sender: &Sender<TestNachricht>,
-    ) -> (Zustand, Vec<LadenFehler>) {
-        serialisiert
-            .reserviere(&mut test_lager(), Anschlüsse::default(), sender)
-            .expect("Zugtyp gültig")
+    fn lade(serialisiert: ZustandSerialisiert) -> (Zustand, Vec<LadenFehler>) {
+        serialisiert.reserviere(&mut test_lager(), Anschlüsse::default()).expect("Zugtyp gültig")
     }
 
     #[test]
     fn status_ereignis_aktualisiert_kopie() {
         let _sperre = sperre_pins();
-        let (sender, _empfänger) = channel::unbounded();
-        let (mut zustand, fehler) = lade(test_zustand(GERADE_ID), &sender);
+        let (mut zustand, fehler) = lade(test_zustand(GERADE_ID));
         assert!(fehler.is_empty(), "{fehler:?}");
 
         zustand.modell_status(&Ereignis::Status(Status::Geschwindigkeit {
@@ -1135,8 +1107,7 @@ mod test {
     #[test]
     fn laden_daten_enthalten_hardware_kopien() {
         let _sperre = sperre_pins();
-        let (sender, _empfänger) = channel::unbounded();
-        let (zustand, fehler) = lade(test_zustand(GERADE_ID), &sender);
+        let (zustand, fehler) = lade(test_zustand(GERADE_ID));
         assert!(fehler.is_empty(), "{fehler:?}");
 
         let daten = zustand.laden_daten();
@@ -1160,8 +1131,7 @@ mod test {
     #[test]
     fn plan_roundtrip_ids() {
         let _sperre = sperre_pins();
-        let (sender, _empfänger) = channel::unbounded();
-        let (zustand, fehler) = lade(test_zustand(GERADE_ID), &sender);
+        let (zustand, fehler) = lade(test_zustand(GERADE_ID));
         assert!(fehler.is_empty(), "{fehler:?}");
 
         let gespeichert = zustand.serialisiere();
@@ -1182,15 +1152,14 @@ mod test {
 
         // Erneutes Laden der gespeicherten Daten liefert wieder einen gültigen Plan.
         drop(zustand);
-        let (_neuer_zustand, neue_fehler) = lade(gespeichert, &sender);
+        let (_neuer_zustand, neue_fehler) = lade(gespeichert);
         assert!(neue_fehler.is_empty(), "{neue_fehler:?}");
     }
 
     #[test]
     fn plan_unbekannte_id_ladefehler() {
         let _sperre = sperre_pins();
-        let (sender, _empfänger) = channel::unbounded();
-        let (zustand, fehler) = lade(test_zustand(GERADE_ID + 1), &sender);
+        let (zustand, fehler) = lade(test_zustand(GERADE_ID + 1));
         assert!(
             matches!(
                 fehler.as_slice(),
@@ -1205,37 +1174,17 @@ mod test {
     }
 
     #[test]
+    fn ungültiges_speicherformat_wird_abgelehnt() {
+        let ergebnis = super::deserialisiere_zustand(&[]);
+        assert!(matches!(
+            ergebnis,
+            Err(LadenFehler::BincodeDeserialisieren { aktuell: _, mittelleiter: _, zweileiter: _ })
+        ));
+    }
+
+    #[test]
     fn beispiel_zug_dateien_lassen_sich_deserialisieren() {
         use std::fs;
-
-        use zugkontrolle_gleis::steuerung::geschwindigkeit::{
-            Mittelleiter, Zweileiter, ZweileiterSerialisiert,
-        };
-
-        fn deserialisiere(slice: &[u8]) -> Result<(), String> {
-            if super::deserialize::<ZustandSerialisiert>(slice).is_ok() {
-                return Ok(());
-            }
-            let mut id_fehler = Vec::new();
-            if let Ok(zustand) = super::deserialisiere_v4::<Mittelleiter, MittelleiterSerialisiert>(
-                slice,
-                &mut id_fehler,
-            ) {
-                return ZustandSerialisiert::try_from(zustand)
-                    .map(|_zustand| ())
-                    .map_err(|fehler| format!("Fehler bei der Migration: {fehler:?}"));
-            }
-            id_fehler.clear();
-            if let Ok(zustand) = super::deserialisiere_v4::<Zweileiter, ZweileiterSerialisiert>(
-                slice,
-                &mut id_fehler,
-            ) {
-                return ZustandSerialisiert::try_from(zustand)
-                    .map(|_zustand| ())
-                    .map_err(|fehler| format!("Fehler bei der Migration: {fehler:?}"));
-            }
-            Err("Datei entspricht keinem unterstützten Speicherformat".to_owned())
-        }
 
         let beispiel_pfad = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/daten/test-data");
         let einträge = fs::read_dir(&beispiel_pfad).expect("Beispielverzeichnis lesbar");
@@ -1244,7 +1193,7 @@ mod test {
             let pfad = eintrag.expect("Verzeichniseintrag lesbar").path();
             if pfad.extension().is_some_and(|endung| endung == "zug") {
                 let bytes = fs::read(&pfad).expect("Beispiel-Zustandsdatei lesbar");
-                let ergebnis = deserialisiere(&bytes);
+                let ergebnis = super::deserialisiere_zustand(&bytes);
                 assert!(ergebnis.is_ok(), "{}: {ergebnis:?}", pfad.display());
                 anzahl = anzahl.saturating_add(1);
             }
