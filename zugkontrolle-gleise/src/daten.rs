@@ -37,7 +37,7 @@ use zugkontrolle_gleis::{
 use zugkontrolle_id::{GleisId, eindeutig::KeineIdVerfügbar};
 use zugkontrolle_modell::{
     Ereignis, LadenDaten, Status,
-    zustand::{self, RStern, RSternEintrag, einraste_position},
+    zustand::{AnyGleis, Gleis, RStern, RSternEintrag, einraste_position},
 };
 use zugkontrolle_typen::{
     Innerhalb, Zeichnen as _, canvas::Position, skalar::Skalar, vektor::Vektor, winkel::Winkel,
@@ -49,12 +49,6 @@ pub mod v3;
 pub mod v4;
 pub mod v6;
 pub mod zeichnen;
-
-/// Definition und Position eines Gleises.
-pub type Gleis<T> = zustand::Gleis<T>;
-
-/// Ein beliebiges Gleis.
-pub type AnyGleis = zustand::AnyGleis;
 
 /// Streckenabschnitte und ihre GUI-Statuskopien.
 pub(crate) type StreckenabschnittMap =

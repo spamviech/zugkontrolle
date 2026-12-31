@@ -9,7 +9,10 @@ use zugkontrolle_gleis::{
     gerade::{Gerade, GeradeUnit},
     kreuzung::{Kreuzung, KreuzungUnit},
     kurve::{Kurve, KurveUnit},
-    steuerung::streckenabschnitt::{self, StreckenabschnittSerialisiert},
+    steuerung::{
+        geschwindigkeit,
+        streckenabschnitt::{self, StreckenabschnittSerialisiert},
+    },
     weiche::{
         dreiwege::{DreiwegeWeiche, DreiwegeWeicheUnit},
         gerade::{Weiche, WeicheUnit},
@@ -18,6 +21,10 @@ use zugkontrolle_gleis::{
     },
 };
 use zugkontrolle_id::eindeutig::KeineIdVerfügbar;
+use zugkontrolle_modell::zustand::{
+    GleisSerialisiert,
+    v4::geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
+};
 use zugkontrolle_typen::canvas::Position;
 
 use crate::daten::{
@@ -33,7 +40,6 @@ use crate::daten::{
     },
     v4::{
         self,
-        geschwindigkeit::{self, GeschwindigkeitSerialisiert, Leiter},
         plan::{self, PlanSerialisiert},
     },
 };
@@ -225,7 +231,7 @@ impl GleiseDatenSerialisiert {
                                     },
                                 };
                             let _ = definitionen.insert(definition_id, definition);
-                            let v4_gleis: v4::GleisSerialisiert<$typ> = v4::GleisSerialisiert {
+                            let v4_gleis: GleisSerialisiert<$typ> = GleisSerialisiert {
                                 definition: definition_id,
                                 steuerung,
                                 position,

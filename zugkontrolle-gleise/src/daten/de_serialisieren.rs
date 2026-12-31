@@ -43,6 +43,7 @@ use zugkontrolle_gleis::{
     zugtyp::{DefinitionMap, Zugtyp},
 };
 use zugkontrolle_id::{GleisId, eindeutig::KeineIdVerfügbar};
+use zugkontrolle_modell::zustand::{GleisSerialisiert, v4::geschwindigkeit as v4_geschwindigkeit};
 use zugkontrolle_typen::{Zeichnen, mm::Spurweite};
 
 use crate::{
@@ -51,7 +52,7 @@ use crate::{
         GleisMap, GleiseDaten, RStern, RSternEintrag, Zustand,
         v2::{self, geschwindigkeit::BekannterZugtyp},
         v3,
-        v4::{self, GleisSerialisiert, GleiseDatenSerialisiert, plan::PlanKonvertierenFehler},
+        v4::{self, GleiseDatenSerialisiert, plan::PlanKonvertierenFehler},
         v6::{ZugtypSerialisiert, ZustandSerialisiert},
     },
 };
@@ -872,11 +873,11 @@ fn deserialisiere_v4<L, S>(
     id_fehler: &mut Vec<KeineIdVerfügbar>,
 ) -> Result<v4::ZustandSerialisiert<L, S>, V4DeserialisierenFehler>
 where
-    L: 'static + v4::geschwindigkeit::Leiter + BekannterZugtyp,
-    for<'de> <L as v4::geschwindigkeit::Leiter>::VerhältnisFahrspannungÜberspannung:
+    L: 'static + v4_geschwindigkeit::Leiter + BekannterZugtyp,
+    for<'de> <L as v4_geschwindigkeit::Leiter>::VerhältnisFahrspannungÜberspannung:
         Deserialize<'de>,
-    for<'de> <L as v4::geschwindigkeit::Leiter>::UmdrehenZeit: Deserialize<'de>,
-    for<'de> <L as v4::geschwindigkeit::Leiter>::Fahrtrichtung: Deserialize<'de>,
+    for<'de> <L as v4_geschwindigkeit::Leiter>::UmdrehenZeit: Deserialize<'de>,
+    for<'de> <L as v4_geschwindigkeit::Leiter>::Fahrtrichtung: Deserialize<'de>,
     for<'de> <L as BekannterZugtyp>::V2: Deserialize<'de>,
     for<'de> S: From<<L as BekannterZugtyp>::V2> + Deserialize<'de>,
 {
@@ -928,7 +929,7 @@ mod test {
             streckenabschnitt::{self, StreckenabschnittSerialisiert},
         },
     };
-    use zugkontrolle_modell::{Ereignis, Status};
+    use zugkontrolle_modell::{Ereignis, Status, zustand::GleisSerialisiert};
     use zugkontrolle_typen::{
         canvas::Position,
         farbe::Farbe,
@@ -942,7 +943,7 @@ mod test {
     use super::{LadenFehler, UnbekannteReferenz};
     use crate::daten::{
         Zustand,
-        v4::{GleisSerialisiert, GleiseDatenSerialisiert},
+        v4::GleiseDatenSerialisiert,
         v6::{ZugtypSerialisiert, ZustandSerialisiert},
     };
 

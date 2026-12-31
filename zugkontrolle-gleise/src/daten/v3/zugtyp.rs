@@ -4,6 +4,7 @@ use std::{collections::HashMap, fmt::Debug, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use zugkontrolle_id::eindeutig::KeineIdVerfügbar;
+use zugkontrolle_modell::zustand::v4::geschwindigkeit::Leiter;
 use zugkontrolle_typen::mm::Spurweite;
 use zugkontrolle_util::{
     eingeschränkt::NichtNegativ, enumerate_checked::EnumerateCheckedExt as _
@@ -19,7 +20,7 @@ use crate::daten::{
             s_kurve::SKurvenWeicheUnit,
         },
     },
-    v4::{self, geschwindigkeit::Leiter},
+    v4,
 };
 
 #[expect(

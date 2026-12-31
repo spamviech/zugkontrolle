@@ -5,16 +5,16 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use zugkontrolle_anschluss::{pin::pwm, polarität::Polarität};
 use zugkontrolle_gleis::{
-    steuerung::geschwindigkeit::{Mittelleiter, Zweileiter},
+    steuerung::geschwindigkeit::{
+        Mittelleiter, MittelleiterSerialisiert as AktuellMittelleiter, Name as AktuellName,
+        Zweileiter, ZweileiterSerialisiert as AktuellZweileiter,
+    },
     zugtyp::Zugtyp,
 };
 
-use crate::daten::{
-    v2::anschluss::OutputSerialisiert,
-    v3,
-    v4::geschwindigkeit::{self as v4, BekannterLeiter},
-    v6::ZugtypSerialisiert,
-};
+use zugkontrolle_modell::zustand::v4::geschwindigkeit::{self as v4, BekannterLeiter};
+
+use crate::daten::{v2::anschluss::OutputSerialisiert, v3, v6::ZugtypSerialisiert};
 
 /// Ein unterstützten Leiter, mit über Namen identifizierten Zugtypen. Aktuell:
 /// - [`Mittelleiter`] mit "Märklin".
@@ -74,17 +74,17 @@ impl BekannterZugtyp for Mittelleiter {
     }
 }
 
-impl From<MittelleiterSerialisiert> for v4::MittelleiterSerialisiert {
+impl From<MittelleiterSerialisiert> for AktuellMittelleiter {
     fn from(input: MittelleiterSerialisiert) -> Self {
         match input.0 {
             MittelleiterSerialisiertEnum::Pwm { pin, polarität } => {
-                v4::MittelleiterSerialisiert::Pwm { pin, polarität }
+                AktuellMittelleiter::Pwm { pin, polarität }
             },
             MittelleiterSerialisiertEnum::KonstanteSpannung {
                 geschwindigkeit: NonEmpty { head, tail },
                 letzter_wert: _,
                 umdrehen,
-            } => v4::MittelleiterSerialisiert::KonstanteSpannung {
+            } => AktuellMittelleiter::KonstanteSpannung {
                 geschwindigkeit: nonempty::NonEmpty {
                     head: head.into(),
                     tail: tail.into_iter().map(Into::into).collect(),
@@ -131,11 +131,11 @@ impl BekannterZugtyp for Zweileiter {
     }
 }
 
-impl From<ZweileiterSerialisiert> for v4::ZweileiterSerialisiert {
+impl From<ZweileiterSerialisiert> for AktuellZweileiter {
     fn from(input: ZweileiterSerialisiert) -> Self {
         match input.0 {
             ZweileiterSerialisiertEnum::Pwm { geschwindigkeit, polarität, fahrtrichtung } => {
-                v4::ZweileiterSerialisiert::Pwm {
+                AktuellZweileiter::Pwm {
                     geschwindigkeit,
                     polarität,
                     fahrtrichtung: fahrtrichtung.into(),
@@ -145,7 +145,7 @@ impl From<ZweileiterSerialisiert> for v4::ZweileiterSerialisiert {
                 geschwindigkeit: NonEmpty { head, tail },
                 letzter_wert: _,
                 fahrtrichtung,
-            } => v4::ZweileiterSerialisiert::KonstanteSpannung {
+            } => AktuellZweileiter::KonstanteSpannung {
                 geschwindigkeit: nonempty::NonEmpty {
                     head: head.into(),
                     tail: tail.into_iter().map(Into::into).collect(),
@@ -181,8 +181,8 @@ pub(in crate::daten::v2) type GeschwindigkeitMapSerialisiert<LeiterV2> =
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 pub struct Name(pub String);
 
-impl From<Name> for v4::Name {
+impl From<Name> for AktuellName {
     fn from(wert: Name) -> Self {
-        v4::Name(wert.0)
+        AktuellName(wert.0)
     }
 }

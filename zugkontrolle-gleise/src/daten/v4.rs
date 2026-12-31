@@ -8,7 +8,7 @@ use zugkontrolle_gleis::{
     kreuzung::{Kreuzung, KreuzungUnit},
     kurve::{Kurve, KurveUnit},
     steuerung::{
-        geschwindigkeit::{Mittelleiter, Zweileiter},
+        geschwindigkeit::{self, Mittelleiter, Zweileiter},
         streckenabschnitt::{self, StreckenabschnittSerialisiert},
     },
     weiche::{
@@ -18,19 +18,15 @@ use zugkontrolle_gleis::{
         s_kurve::{SKurvenWeiche, SKurvenWeicheUnit},
     },
 };
-use zugkontrolle_modell::zustand;
+use zugkontrolle_modell::zustand::{
+    GleisSerialisiert,
+    v4::geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
+};
 use zugkontrolle_typen::mm::Spurweite;
 use zugkontrolle_util::eingeschränkt::NichtNegativ;
 
-use crate::daten::{
-    v4::{
-        geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
-        plan::PlanSerialisiert,
-    },
-    v6,
-};
+use crate::daten::{v4::plan::PlanSerialisiert, v6};
 
-pub mod geschwindigkeit;
 pub mod plan;
 
 /// Streckenabschnitte und ihre Namen.
@@ -72,9 +68,6 @@ pub(crate) struct ZustandSerialisiert<L: Leiter, S> {
 
 /// Eine Map aller Gleise eines Typs, ansprechbar über ihrer Id.
 type GleisMapSerialisiert<T> = HashMap<zugkontrolle_id::Repräsentation, GleisSerialisiert<T>>;
-
-/// Serialisierte Definition und Position eines Gleises.
-pub type GleisSerialisiert<T> = zustand::GleisSerialisiert<T>;
 
 /// Serialisierbare Darstellung aller Gleise, wie sie in Version 4 verwendet wird.
 #[derive(Debug, Serialize, Deserialize)]

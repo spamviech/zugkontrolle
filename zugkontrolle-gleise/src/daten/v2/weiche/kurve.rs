@@ -1,13 +1,11 @@
 //! Serialisierbare Darstellung eines [`KurvenWeiche`] in Version 2.
 
 use serde::Deserialize;
+use zugkontrolle_modell::zustand::v2::weiche::orientierung::Orientierung;
 use zugkontrolle_typen::{skalar::Skalar, winkel::Winkel};
 
 use crate::daten::{
-    v2::{
-        anschluss::OutputSerialisiert, weiche::orientierung::Orientierung,
-        weiche::steuerung::WeicheSteuerungSerialisiert,
-    },
+    v2::{anschluss::OutputSerialisiert, weiche::steuerung::WeicheSteuerungSerialisiert},
     v3,
 };
 

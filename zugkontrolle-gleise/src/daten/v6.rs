@@ -8,7 +8,9 @@ use zugkontrolle_gleis::{
     kreuzung::KreuzungUnit,
     kurve::KurveUnit,
     steuerung::{
-        geschwindigkeit::{GeschwindigkeitSerialisiert, LeiterSerialisiert},
+        geschwindigkeit::{
+            GeschwindigkeitSerialisiert, LeiterSerialisiert, Name as GeschwindigkeitName,
+        },
         plan::{self as plan_v6, PlanSerialisiert, Übersetzen as _},
         streckenabschnitt::{self, StreckenabschnittSerialisiert},
     },
@@ -17,19 +19,18 @@ use zugkontrolle_gleis::{
         s_kurve::SKurvenWeicheUnit,
     },
 };
+use zugkontrolle_modell::zustand::v4::geschwindigkeit;
 use zugkontrolle_typen::mm::Spurweite;
 use zugkontrolle_util::eingeschränkt::{NichtNegativ, NullBisEins};
 
-use crate::daten::v4::{self, GleiseDatenSerialisiert, geschwindigkeit, plan};
+use crate::daten::v4::{self, GleiseDatenSerialisiert, plan};
 
 /// Streckenabschnitte und ihre Namen.
-pub(in crate::daten) type StreckenabschnittMapSerialisiert = HashMap<
-    streckenabschnitt::Name,
-    (StreckenabschnittSerialisiert, Option<geschwindigkeit::Name>),
->;
+pub(in crate::daten) type StreckenabschnittMapSerialisiert =
+    HashMap<streckenabschnitt::Name, (StreckenabschnittSerialisiert, Option<GeschwindigkeitName>)>;
 /// Geschwindigkeiten und ihre Namen.
 pub(in crate::daten) type GeschwindigkeitMapSerialisiert =
-    HashMap<geschwindigkeit::Name, GeschwindigkeitSerialisiert>;
+    HashMap<GeschwindigkeitName, GeschwindigkeitSerialisiert>;
 
 /// Die serialisierbare Darstellung des aktuellen Zustandes, wie er in Version 4 verwendet wird.
 #[derive(Debug, Serialize, Deserialize)]
@@ -79,10 +80,10 @@ where
 /// Konvertiere [`GeschwindigkeitSerialisiert`] aus ihrer v4-Repräsentation.
 fn from_geschwindigkeiten_v4<S: Into<LeiterSerialisiert>>(
     geschwindigkeiten: HashMap<
-        geschwindigkeit::Name,
+        GeschwindigkeitName,
         geschwindigkeit::GeschwindigkeitSerialisiert<S>,
     >,
-) -> HashMap<geschwindigkeit::Name, GeschwindigkeitSerialisiert> {
+) -> HashMap<GeschwindigkeitName, GeschwindigkeitSerialisiert> {
     geschwindigkeiten
         .into_iter()
         .map(|(name, geschwindigkeit)| (name, geschwindigkeit.into()))
@@ -225,8 +226,10 @@ mod test {
         canvas::Position, farbe::Farbe, skalar::Skalar, vektor::Vektor, winkel::Winkel,
     };
 
+    use zugkontrolle_modell::zustand::{GleisSerialisiert, v4::geschwindigkeit as v4_g};
+
     use super::{plan, plan_v6};
-    use crate::daten::v4::{GleisSerialisiert, GleiseDatenSerialisiert, geschwindigkeit as v4_g};
+    use crate::daten::v4::GleiseDatenSerialisiert;
 
     /// Die Zwischenstufe einer Weichen-Aktion (Steuerungen statt Ids).
     type Zwischenstufe = plan_v6::AnyAktionSchalten<

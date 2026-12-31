@@ -77,6 +77,8 @@ Entscheidungen:
 - **Zugtyp-Wechsel** ersetzt die ganze Anlage und wird wie Laden als Schnappschuss gesendet.
 - **Wiederverwendung:** `IdMaps`, `ZustandSerialisiert`, `einraste_position`, `laden`,
   `hardware_entnehmen`, `LadenFehler`.
+- **API-Bruch:** Verschobene Typen und Module werden direkt aus dem Modell-Crate verwendet;
+  Kompatibilitäts-Re-exports und -Typaliase sind nicht erforderlich.
 
 Dateien:
 - `zugkontrolle-modell`
@@ -113,8 +115,10 @@ Reiner Umbau ohne Verhaltensänderung.
   - [x] RStern und Einrastgeometrie ins Modell verschieben
   - [x] Gleis-Datentyp und serialisierte Darstellung ins Modell verschieben
   - [x] `AnyGleis` ins Modell verschieben
-- [ ] `zugkontrolle-modell/src/zustand/`: `de_serialisieren`, `v2`, `v3`, `v4`, `v6` samt Tests
+- [-] `zugkontrolle-modell/src/zustand/`: `de_serialisieren`, `v2`, `v3`, `v4`, `v6` samt Tests
   verschieben
+  - [x] v4-Geschwindigkeitsformate ins Modell verschieben
+  - [x] Historische Weichenorientierung ins Modell verschieben
 - [ ] `de_serialisieren.rs`: `speichern`/`laden` als Methoden von `Anlage` ohne `Gleise` und
   GUI-Sender; `Gleise` delegiert
 - [-] `zugkontrolle-gleise/src/zeichnen.rs`: Zeichen-Funktionen als freie Funktionen bzw.

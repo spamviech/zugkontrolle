@@ -22,15 +22,13 @@ use zugkontrolle_gleis::{
     },
 };
 use zugkontrolle_id::Repräsentation;
+use zugkontrolle_modell::zustand::{
+    GleisSerialisiert,
+    v4::geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
+};
 use zugkontrolle_util::void::Void;
 
-use crate::daten::{
-    v4::{
-        GleisSerialisiert, GleiseDatenSerialisiert,
-        geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
-    },
-    v6::StreckenabschnittMapSerialisiert,
-};
+use crate::daten::{v4::GleiseDatenSerialisiert, v6::StreckenabschnittMapSerialisiert};
 
 /// Eine Weichen-Aktion eines älteren Plans besitzt keine Steuerung.
 #[derive(Debug, Clone, PartialEq, Eq)]

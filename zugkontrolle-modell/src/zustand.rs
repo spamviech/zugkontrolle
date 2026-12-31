@@ -31,6 +31,9 @@ use zugkontrolle_typen::{
     verbindung::{self, Verbindung},
 };
 
+pub mod v2;
+pub mod v4;
+
 /// Definition, Steuerung und Position eines Gleises.
 #[derive(zugkontrolle_macros::Debug, zugkontrolle_macros::Clone)]
 #[zugkontrolle_debug(<T as MitSteuerung>::Steuerung: Debug)]
