@@ -1,9 +1,10 @@
 //! Serialisierbare Darstellung einer [`Kurve`] in Version 2.
 
 use serde::Deserialize;
+use zugkontrolle_modell::zustand::v3::kurve as v3_kurve;
 use zugkontrolle_typen::{skalar::Skalar, winkel::Winkel};
 
-use crate::daten::{v2::anschluss::KontaktSerialisiert, v3};
+use crate::daten::v2::anschluss::KontaktSerialisiert;
 
 /// Serialisierbare Repräsentation einer [`Kurve`](kurve::Kurve).
 #[derive(Deserialize)]
@@ -18,10 +19,10 @@ pub(in crate::daten::v2) struct KurveSerialisiert {
     kontakt: Option<KontaktSerialisiert>,
 }
 
-impl From<KurveSerialisiert> for v3::kurve::KurveSerialisiert {
+impl From<KurveSerialisiert> for v3_kurve::KurveSerialisiert {
     fn from(input: KurveSerialisiert) -> Self {
         let KurveSerialisiert { radius, winkel, beschreibung, kontakt } = input;
-        v3::kurve::KurveSerialisiert {
+        v3_kurve::KurveSerialisiert {
             radius,
             winkel,
             beschreibung,

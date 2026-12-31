@@ -5,7 +5,7 @@ use zugkontrolle_anschluss::OutputSerialisiert;
 use zugkontrolle_gleis::weiche::dreiwege as v4;
 use zugkontrolle_typen::{skalar::Skalar, winkel::Winkel};
 
-use crate::daten::v3::weiche::steuerung;
+use crate::zustand::v3::weiche::steuerung;
 
 /// Die aktuelle und letzte [Richtung] einer [`DreiwegeWeiche`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

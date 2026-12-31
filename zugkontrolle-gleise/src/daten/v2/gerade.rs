@@ -1,9 +1,10 @@
 //! Serialisierbare Darstellung einer [`Gerade`] in Version 2.
 
 use serde::Deserialize;
+use zugkontrolle_modell::zustand::v3::gerade as v3_gerade;
 use zugkontrolle_typen::skalar::Skalar;
 
-use crate::daten::{v2::anschluss::KontaktSerialisiert, v3};
+use crate::daten::v2::anschluss::KontaktSerialisiert;
 
 /// Serialisierbare Repräsentation einer [`Gerade`](gerade::Gerade).
 #[derive(Deserialize)]
@@ -16,9 +17,9 @@ pub(in crate::daten::v2) struct GeradeSerialisiert {
     kontakt: Option<KontaktSerialisiert>,
 }
 
-impl From<GeradeSerialisiert> for v3::gerade::GeradeSerialisiert {
+impl From<GeradeSerialisiert> for v3_gerade::GeradeSerialisiert {
     fn from(input: GeradeSerialisiert) -> Self {
         let GeradeSerialisiert { länge, beschreibung, kontakt } = input;
-        v3::gerade::GeradeSerialisiert { länge, beschreibung, kontakt: kontakt.map(Into::into) }
+        v3_gerade::GeradeSerialisiert { länge, beschreibung, kontakt: kontakt.map(Into::into) }
     }
 }

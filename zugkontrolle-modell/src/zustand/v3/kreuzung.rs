@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use zugkontrolle_gleis::kreuzung as v4;
 use zugkontrolle_typen::skalar::Skalar;
 
-use crate::daten::{
+use crate::zustand::{
     v2::kreuzung::Variante,
     v3::weiche::{
         gerade::{Richtung, RichtungAnschlüsseSerialisiert},

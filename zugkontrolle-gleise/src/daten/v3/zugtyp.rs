@@ -4,13 +4,7 @@ use std::{collections::HashMap, fmt::Debug, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use zugkontrolle_id::eindeutig::KeineIdVerfügbar;
-use zugkontrolle_modell::zustand::v4::geschwindigkeit::Leiter;
-use zugkontrolle_typen::mm::Spurweite;
-use zugkontrolle_util::{
-    eingeschränkt::NichtNegativ, enumerate_checked::EnumerateCheckedExt as _
-};
-
-use crate::daten::{
+use zugkontrolle_modell::zustand::{
     v3::{
         gerade::GeradeUnit,
         kreuzung::KreuzungUnit,
@@ -20,8 +14,14 @@ use crate::daten::{
             s_kurve::SKurvenWeicheUnit,
         },
     },
-    v4,
+    v4::geschwindigkeit::Leiter,
 };
+use zugkontrolle_typen::mm::Spurweite;
+use zugkontrolle_util::{
+    eingeschränkt::NichtNegativ, enumerate_checked::EnumerateCheckedExt as _
+};
+
+use crate::daten::v4;
 
 #[expect(
     clippy::module_name_repetitions,

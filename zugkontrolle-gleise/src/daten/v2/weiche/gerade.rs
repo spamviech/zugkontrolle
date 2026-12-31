@@ -1,12 +1,11 @@
 //! Serialisierbare Darstellung eines [`Weiche`] in Version 2.
 
 use serde::Deserialize;
-use zugkontrolle_modell::zustand::v2::weiche::orientierung::Orientierung;
+use zugkontrolle_modell::zustand::{v2::weiche::orientierung::Orientierung, v3};
 use zugkontrolle_typen::{skalar::Skalar, winkel::Winkel};
 
-use crate::daten::{
-    v2::weiche::steuerung::{WeicheAnschlüsseSerialisiert, WeicheSteuerungSerialisiert},
-    v3,
+use crate::daten::v2::weiche::steuerung::{
+    WeicheAnschlüsseSerialisiert, WeicheSteuerungSerialisiert,
 };
 
 /// Serialisierbare Repräsentation einer [`Weiche`](v3::weiche::gerade::Weiche).

@@ -3,10 +3,9 @@
 use serde::{Deserialize, Serialize};
 use zugkontrolle_anschluss::OutputSerialisiert;
 use zugkontrolle_gleis::weiche::gerade as v4;
-use zugkontrolle_modell::zustand::v2::weiche::orientierung::Orientierung;
 use zugkontrolle_typen::{skalar::Skalar, winkel::Winkel};
 
-use crate::daten::v3::weiche::steuerung;
+use crate::zustand::{v2::weiche::orientierung::Orientierung, v3::weiche::steuerung};
 
 /// Serialisierbare Darstellung der Steuerung einer [`Weiche`].
 type AnschlüsseSerialisiert =

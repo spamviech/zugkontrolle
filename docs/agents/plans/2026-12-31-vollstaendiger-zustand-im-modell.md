@@ -119,6 +119,9 @@ Reiner Umbau ohne Verhaltensänderung.
   verschieben
   - [x] v4-Geschwindigkeitsformate ins Modell verschieben
   - [x] Historische Weichenorientierung ins Modell verschieben
+  - [x] v3-Geraden und -Kurven ins Modell verschieben
+  - [x] v3-Weichen und zugehörigen historischen Namen ins Modell verschieben
+  - [x] v3-Kreuzungen und historische Kreuzungsvariante ins Modell verschieben
 - [ ] `de_serialisieren.rs`: `speichern`/`laden` als Methoden von `Anlage` ohne `Gleise` und
   GUI-Sender; `Gleise` delegiert
 - [-] `zugkontrolle-gleise/src/zeichnen.rs`: Zeichen-Funktionen als freie Funktionen bzw.

@@ -1,42 +1,12 @@
 //! Serialisierbare Darstellung einer [`Kreuzung`] in Version 2.
 
-use std::fmt::Debug;
-
-use serde::{Deserialize, Serialize};
-use zugkontrolle_gleis::kreuzung as v4;
+use serde::Deserialize;
+use zugkontrolle_modell::zustand::{v2::kreuzung::Variante, v3};
 use zugkontrolle_typen::skalar::Skalar;
 
-use crate::daten::{
-    v2::weiche::steuerung::{WeicheAnschlüsseSerialisiert, WeicheSteuerungSerialisiert},
-    v3,
+use crate::daten::v2::weiche::steuerung::{
+    WeicheAnschlüsseSerialisiert, WeicheSteuerungSerialisiert,
 };
-
-/// Werden die Kurven gezeichnet, oder nur die Geraden.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Variante {
-    /// Zeichne die Kurven und die Geraden.
-    MitKurve,
-    /// Zeichne nur die Geraden.
-    OhneKurve,
-}
-
-impl From<Variante> for v4::Variante {
-    fn from(wert: Variante) -> Self {
-        match wert {
-            Variante::MitKurve => v4::Variante::MitKurve,
-            Variante::OhneKurve => v4::Variante::OhneKurve,
-        }
-    }
-}
-
-impl From<v4::Variante> for Variante {
-    fn from(wert: v4::Variante) -> Self {
-        match wert {
-            v4::Variante::MitKurve => Variante::MitKurve,
-            v4::Variante::OhneKurve => Variante::OhneKurve,
-        }
-    }
-}
 
 /// Serialisierbare Repräsentation einer [`Kreuzung`](kreuzung::Kreuzung).
 #[derive(Deserialize)]

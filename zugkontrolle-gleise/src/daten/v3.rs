@@ -23,11 +23,6 @@ use zugkontrolle_gleis::{
 use zugkontrolle_id::eindeutig::KeineIdVerfügbar;
 use zugkontrolle_modell::zustand::{
     GleisSerialisiert,
-    v4::geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
-};
-use zugkontrolle_typen::canvas::Position;
-
-use crate::daten::{
     v3::{
         gerade::GeradeSerialisiert,
         kreuzung::KreuzungSerialisiert,
@@ -36,18 +31,19 @@ use crate::daten::{
             dreiwege::DreiwegeWeicheSerialisiert, gerade::WeicheSerialisiert,
             kurve::KurvenWeicheSerialisiert, s_kurve::SKurvenWeicheSerialisiert,
         },
-        zugtyp::ZugtypSerialisiert,
     },
+    v4::geschwindigkeit::{GeschwindigkeitSerialisiert, Leiter},
+};
+use zugkontrolle_typen::canvas::Position;
+
+use crate::daten::{
+    v3::zugtyp::ZugtypSerialisiert,
     v4::{
         self,
         plan::{self, PlanSerialisiert},
     },
 };
 
-pub mod gerade;
-pub mod kreuzung;
-pub mod kurve;
-pub mod weiche;
 pub mod zugtyp;
 
 /// Definition und Position eines Gleises.

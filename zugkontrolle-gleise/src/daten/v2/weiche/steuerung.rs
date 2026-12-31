@@ -2,9 +2,9 @@
 
 use serde::Deserialize;
 use zugkontrolle_gleis::steuerung;
-use zugkontrolle_gleis::steuerung::weiche as v4;
+use zugkontrolle_modell::zustand::{v2::weiche::steuerung::Name, v3};
 
-use crate::daten::{v2::anschluss::OutputSerialisiert, v3};
+use crate::daten::v2::anschluss::OutputSerialisiert;
 
 /// Die serialisierbare Darstellung der Steuerung einer Weiche.
 #[derive(Deserialize)]
@@ -57,11 +57,11 @@ impl<R1, A1> WeicheSteuerungSerialisiert<R1, A1> {
     {
         let WeicheSteuerungSerialisiert { name, aktuelle_richtung, letzte_richtung, anschl체sse } =
             self;
-        v3::weiche::steuerung::WeicheSerialisiert::neu(
-            Name(name.0),
-            Wrapper::from(AktuellUndBisher { aktuelle_richtung, letzte_richtung }).0,
-            anschl체sse.into(),
-        )
+        v3::weiche::steuerung::WeicheSerialisiert {
+            name: Name(name.0),
+            richtung: Wrapper::from(AktuellUndBisher { aktuelle_richtung, letzte_richtung }).0,
+            anschl체sse: anschl체sse.into(),
+        }
     }
 }
 
@@ -82,15 +82,5 @@ impl From<WeicheAnschl체sseSerialisiert> for v3::weiche::gerade::RichtungAnschl�
             gerade: gerade.into(),
             kurve: kurve.into(),
         }
-    }
-}
-
-/// Name einer [`Weiche`](WeicheSerialisiert).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
-pub struct Name(pub String);
-
-impl From<Name> for v4::Name {
-    fn from(wert: Name) -> Self {
-        v4::Name(wert.0)
     }
 }
