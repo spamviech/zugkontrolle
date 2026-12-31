@@ -122,6 +122,9 @@ Reiner Umbau ohne Verhaltensänderung.
   - [x] v3-Geraden und -Kurven ins Modell verschieben
   - [x] v3-Weichen und zugehörigen historischen Namen ins Modell verschieben
   - [x] v3-Kreuzungen und historische Kreuzungsvariante ins Modell verschieben
+  - [x] v2-Anschlussbeschreibungen und Konvertierungen ins Modell verschieben
+  - [x] v2-Gleis- und Streckenabschnittsdefinitionen ins Modell verschieben
+  - [x] v2-Geschwindigkeitsdaten ins Modell verschieben
 - [-] `de_serialisieren.rs`: `speichern`/`laden` als Methoden von `Anlage` ohne `Gleise` und
   GUI-Sender; `Gleise` delegiert
   - [x] Ungenutzten GUI-Sender aus den Lade-Hilfsfunktionen entfernen

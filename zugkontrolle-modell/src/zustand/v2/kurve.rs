@@ -1,14 +1,13 @@
 //! Serialisierbare Darstellung einer [`Kurve`] in Version 2.
 
 use serde::Deserialize;
-use zugkontrolle_modell::zustand::v3::kurve as v3_kurve;
 use zugkontrolle_typen::{skalar::Skalar, winkel::Winkel};
 
-use crate::daten::v2::anschluss::KontaktSerialisiert;
+use crate::zustand::{v2::anschluss::KontaktSerialisiert, v3::kurve as v3_kurve};
 
 /// Serialisierbare Repräsentation einer [`Kurve`](kurve::Kurve).
-#[derive(Deserialize)]
-pub(in crate::daten::v2) struct KurveSerialisiert {
+#[derive(Debug, Deserialize)]
+pub struct KurveSerialisiert {
     /// Der Radius der Kurve.
     radius: Skalar,
     /// Der Winkel, wie lange die Kurve geht.

@@ -1,17 +1,20 @@
 //! Serialisierbare Darstellung eines [`KurvenWeiche`] in Version 2.
 
 use serde::Deserialize;
-use zugkontrolle_modell::zustand::{v2::weiche::orientierung::Orientierung, v3};
 use zugkontrolle_typen::{skalar::Skalar, winkel::Winkel};
 
-use crate::daten::v2::{
-    anschluss::OutputSerialisiert, weiche::steuerung::WeicheSteuerungSerialisiert,
+use crate::zustand::{
+    v2::{
+        anschluss::OutputSerialisiert,
+        weiche::{orientierung::Orientierung, steuerung::WeicheSteuerungSerialisiert},
+    },
+    v3,
 };
 
 /// Serialisierbare Repräsentation der [`Anschlüsse`](kurven_weiche::RichtungAnschlüsse)
 /// einer [`KurvenWeiche`](kurven_weiche::KurvenWeiche).
-#[derive(Deserialize)]
-pub(in crate::daten::v2) struct KurvenWeicheAnschlüsseSerialisiert {
+#[derive(Debug, Deserialize)]
+pub(in crate::zustand::v2) struct KurvenWeicheAnschlüsseSerialisiert {
     /// Der Anschluss zum Schalten auf die innere Kurve.
     innen: OutputSerialisiert,
     /// Der Anschluss zum Schalten auf die äußere Kurve.
@@ -31,8 +34,8 @@ impl From<KurvenWeicheAnschlüsseSerialisiert>
 }
 
 /// Serialisierbare Repräsentation einer [`KurvenWeiche`](kurven_weiche::KurvenWeiche).
-#[derive(Deserialize)]
-pub(in crate::daten::v2) struct KurvenWeicheSerialisiert {
+#[derive(Debug, Deserialize)]
+pub struct KurvenWeicheSerialisiert {
     /// Die Länge der Geraden, bevor die äußere Kurve beginnt.
     länge: Skalar,
     /// Der Radius der Kurven.

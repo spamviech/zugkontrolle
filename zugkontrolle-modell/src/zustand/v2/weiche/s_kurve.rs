@@ -1,16 +1,19 @@
 //! Serialisierbare Darstellung einer [`SKurvenWeiche`] in Version 2.
 
 use serde::Deserialize;
-use zugkontrolle_modell::zustand::{v2::weiche::orientierung::Orientierung, v3};
 use zugkontrolle_typen::{skalar::Skalar, winkel::Winkel};
 
-use crate::daten::v2::weiche::steuerung::{
-    WeicheAnschlüsseSerialisiert, WeicheSteuerungSerialisiert,
+use crate::zustand::{
+    v2::weiche::{
+        orientierung::Orientierung,
+        steuerung::{WeicheAnschlüsseSerialisiert, WeicheSteuerungSerialisiert},
+    },
+    v3,
 };
 
 /// Serialisierbare Repräsentation einer [`SKurvenWeiche`](s_kurve::SKurvenWeiche).
-#[derive(Deserialize)]
-pub(in crate::daten::v2) struct SKurvenWeicheSerialisiert {
+#[derive(Debug, Deserialize)]
+pub struct SKurvenWeicheSerialisiert {
     /// Die Länge der Gerade der Weiche.
     länge: Skalar,
     /// Der Radius der nach außen gehenden Kurve der Weiche.

@@ -4,32 +4,25 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 use zugkontrolle_gleis::steuerung::plan;
+use zugkontrolle_modell::zustand::v2::{
+    gerade::GeradeSerialisiert,
+    geschwindigkeit::GeschwindigkeitMapSerialisiert,
+    kreuzung::KreuzungSerialisiert,
+    kurve::KurveSerialisiert,
+    streckenabschnitt::{self, StreckenabschnittMapSerialisiert},
+    weiche::{
+        dreiwege::DreiwegeWeicheSerialisiert, gerade::WeicheSerialisiert,
+        kurve::KurvenWeicheSerialisiert, s_kurve::SKurvenWeicheSerialisiert,
+    },
+};
 use zugkontrolle_typen::canvas::Position;
 use zugkontrolle_util::void::Void;
 
 use crate::daten::{
-    de_serialisieren::V4DeserialisierenFehler,
-    v2::{
-        gerade::GeradeSerialisiert,
-        geschwindigkeit::{BekannterZugtyp, GeschwindigkeitMapSerialisiert},
-        kreuzung::KreuzungSerialisiert,
-        kurve::KurveSerialisiert,
-        streckenabschnitt::StreckenabschnittMapSerialisiert,
-        weiche::{
-            dreiwege::DreiwegeWeicheSerialisiert, gerade::WeicheSerialisiert,
-            kurve::KurvenWeicheSerialisiert, s_kurve::SKurvenWeicheSerialisiert,
-        },
-    },
-    v3,
+    de_serialisieren::V4DeserialisierenFehler, v2::geschwindigkeit::BekannterZugtyp, v3,
 };
 
-pub mod anschluss;
-pub mod gerade;
 pub mod geschwindigkeit;
-pub mod kreuzung;
-pub mod kurve;
-pub mod streckenabschnitt;
-pub mod weiche;
 
 /// Darstellung eines [`Gleises`](aktuell::Gleis) bei Version 2.
 #[derive(Deserialize)]

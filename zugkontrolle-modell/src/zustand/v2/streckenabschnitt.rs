@@ -6,11 +6,11 @@ use serde::Deserialize;
 use zugkontrolle_gleis::steuerung::streckenabschnitt as v4;
 use zugkontrolle_typen::farbe::Farbe;
 
-use crate::daten::v2::anschluss::OutputSerialisiert;
+use crate::zustand::v2::anschluss::OutputSerialisiert;
 
 /// Serialisierbare Repräsentation der Steuerung der Stromzufuhr.
-#[derive(Deserialize)]
-pub(in crate::daten::v2) struct StreckenabschnittSerialisiert {
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct StreckenabschnittSerialisiert {
     /// Die Farbe des Streckenabschnittes.
     farbe: Farbe,
     /// Die Anschlüsse des Streckenabschnittes.
@@ -25,8 +25,7 @@ impl From<StreckenabschnittSerialisiert> for v4::StreckenabschnittSerialisiert {
 }
 
 /// Streckenabschnitte mit ihrem Namen.
-pub(in crate::daten::v2) type StreckenabschnittMapSerialisiert =
-    HashMap<Name, StreckenabschnittSerialisiert>;
+pub type StreckenabschnittMapSerialisiert = HashMap<Name, StreckenabschnittSerialisiert>;
 
 /// Name eines [`Streckenabschnittes`](StreckenabschnittSerialisiert).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]

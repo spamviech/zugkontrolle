@@ -1,17 +1,17 @@
 //! Serialisierbare Darstellung einer [`DreiwegeWeiche`] in Version 2.
 
 use serde::Deserialize;
-use zugkontrolle_modell::zustand::v3;
 use zugkontrolle_typen::{skalar::Skalar, winkel::Winkel};
 
-use crate::daten::v2::{
-    anschluss::OutputSerialisiert, weiche::steuerung::WeicheSteuerungSerialisiert,
+use crate::zustand::{
+    v2::{anschluss::OutputSerialisiert, weiche::steuerung::WeicheSteuerungSerialisiert},
+    v3,
 };
 
 /// Serialisierbare Repräsentation der [`Anschlüsse`](dreiwege::RichtungAnschlüsse)
 /// einer [`DreiwegeWeiche`](dreiwege::DreiwegeWeiche).
-#[derive(Deserialize)]
-pub(in crate::daten::v2) struct DreiwegeAnschlüsseSerialisiert {
+#[derive(Debug, Deserialize)]
+pub(in crate::zustand::v2) struct DreiwegeAnschlüsseSerialisiert {
     /// Der Anschluss zum Schalten auf die Gerade.
     gerade: OutputSerialisiert,
     /// Der Anschluss zum Schalten auf die linke Kurve.
@@ -34,8 +34,8 @@ impl From<DreiwegeAnschlüsseSerialisiert>
 }
 
 /// Serialisierbare Repräsentation einer [`DreiwegeWeiche`](dreiwege::DreiwegeWeiche).
-#[derive(Deserialize)]
-pub(in crate::daten::v2) struct DreiwegeWeicheSerialisiert {
+#[derive(Debug, Deserialize)]
+pub struct DreiwegeWeicheSerialisiert {
     /// Die Länge der Gerade der Weiche.
     länge: Skalar,
     /// Der Radius der Kurven der Weiche.

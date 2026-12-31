@@ -1,14 +1,13 @@
 //! Serialisierbare Darstellung einer [`Gerade`] in Version 2.
 
 use serde::Deserialize;
-use zugkontrolle_modell::zustand::v3::gerade as v3_gerade;
 use zugkontrolle_typen::skalar::Skalar;
 
-use crate::daten::v2::anschluss::KontaktSerialisiert;
+use crate::zustand::{v2::anschluss::KontaktSerialisiert, v3::gerade as v3_gerade};
 
 /// Serialisierbare Repräsentation einer [`Gerade`](gerade::Gerade).
-#[derive(Deserialize)]
-pub(in crate::daten::v2) struct GeradeSerialisiert {
+#[derive(Debug, Deserialize)]
+pub struct GeradeSerialisiert {
     /// Die Länge der Geraden.
     länge: Skalar,
     /// Die Beschreibung der Geraden.
