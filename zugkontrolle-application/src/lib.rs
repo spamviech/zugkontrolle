@@ -186,14 +186,14 @@ impl Zugkontrolle {
         let (sender, receiver) = channel::unbounded();
 
         let gleise = Gleise::neu(
-            zugtyp,
+            zugtyp.clone(),
             modus.into(),
             Position { punkt: Vektor { x, y }, winkel },
             zoom,
             sender.clone(),
         );
 
-        let modell = Modell::starten(Arc::clone(&lager), sender);
+        let modell = Modell::starten(Arc::clone(&lager), zugtyp, sender);
 
         let zugkontrolle = Zugkontrolle {
             gleise,

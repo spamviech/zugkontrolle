@@ -38,7 +38,8 @@ where
 fn plan_ausführung_meldet_ende() {
     let _sperre = sperre_pins();
     let (gui_sender, gui_empfänger) = channel::unbounded();
-    let modell = Modell::starten(Arc::new(RwLock::new(lager())), gui_sender);
+    let modell =
+        Modell::starten(Arc::new(RwLock::new(lager())), Zugtyp::lego().clone(), gui_sender);
     let id = AusführungsId(100);
     let plan = PlanEnum {
         aktionen: vec![AktionEnum::Warten(AktionWarten::WartenFür { zeit: Duration::ZERO })],
@@ -62,7 +63,8 @@ fn plan_ausführung_meldet_ende() {
 fn plan_abbrechen_meldet_abbruch() {
     let _sperre = sperre_pins();
     let (gui_sender, gui_empfänger) = channel::unbounded();
-    let modell = Modell::starten(Arc::new(RwLock::new(lager())), gui_sender);
+    let modell =
+        Modell::starten(Arc::new(RwLock::new(lager())), Zugtyp::lego().clone(), gui_sender);
     let id = AusführungsId(101);
     let plan = PlanEnum {
         aktionen: vec![AktionEnum::Warten(AktionWarten::WartenFür {
@@ -108,7 +110,7 @@ fn gleis_entfernt_fehler() {
 fn beenden_gibt_hardware_frei() {
     let _sperre = sperre_pins();
     let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
-    drop(Modell::starten(Arc::new(RwLock::new(lager())), gui_sender));
+    drop(Modell::starten(Arc::new(RwLock::new(lager())), Zugtyp::lego().clone(), gui_sender));
 }
 
 #[test]

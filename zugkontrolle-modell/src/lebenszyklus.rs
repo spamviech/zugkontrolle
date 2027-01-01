@@ -19,9 +19,10 @@ use super::{
     RegistryHandle, RegistryRequest, Reserviere, RwLock, Sender, Serialisiere, Status,
     StreckenabschnittBefehl, StreckenabschnittName, StreckenabschnittSerialisiert, Weiche,
     WeicheBefehl, WeicheSender, WeicheSerialisiert, WeichenStatusRichtung, WeichenSteuerung,
-    channel, starte_geschwindigkeit_task, starte_kontakt_task, starte_streckenabschnitt_task,
-    starte_weiche_task,
+    Zugtyp, channel, starte_geschwindigkeit_task, starte_kontakt_task,
+    starte_streckenabschnitt_task, starte_weiche_task,
 };
+use crate::zustand::Anlage;
 
 #[cfg(test)]
 mod test;
@@ -842,15 +843,45 @@ fn starte_änderungs_task(executor: &LocalExecutor<'_>) -> Sender<LebenszyklusÄ
     sender
 }
 
+/// Aktualisiere die Modellanlage, bevor Ereignisse an die GUI weitergeleitet werden.
+async fn modell_ereignisse_weiterleiten<Nachricht: From<Ereignis>>(
+    anlage: &mut Anlage,
+    empfänger: channel::Receiver<Ereignis>,
+    gui_sender: Sender<Nachricht>,
+) {
+    while let Ok(ereignis) = empfänger.recv().await {
+        anlage.modell_status(&ereignis);
+        let _ = gui_sender.try_send(ereignis.into());
+    }
+}
+
+/// Starte den Ereignis-Task als Eigentümer der initialen Anlage.
+fn starte_modell_ereignisse<Nachricht: From<Ereignis> + 'static>(
+    zugtyp: Zugtyp,
+    gui_sender: Sender<Nachricht>,
+    executor: &LocalExecutor<'_>,
+) -> Sender<Ereignis> {
+    let (ereignis_sender, ereignis_empfänger) = channel::unbounded();
+    executor
+        .spawn(async move {
+            let mut anlage = Anlage::neu(zugtyp);
+            modell_ereignisse_weiterleiten(&mut anlage, ereignis_empfänger, gui_sender).await;
+        })
+        .detach();
+    ereignis_sender
+}
+
 /// Verarbeite Modellbefehle, Registry-Anfragen und abgeschlossene Ausführungen.
 pub(super) async fn modell_schleife<Nachricht>(
     receiver: channel::Receiver<Befehl>,
     lager: Arc<RwLock<Lager>>,
+    zugtyp: Zugtyp,
     gui_sender: Sender<Nachricht>,
     executor: Rc<LocalExecutor<'static>>,
 ) where
     Nachricht: From<Ereignis> + Send + 'static,
 {
+    let ereignis_sender = starte_modell_ereignisse(zugtyp, gui_sender, &executor);
     let mut registry = Registry::default();
     let mut tasks: HashMap<AusführungsId, smol::Task<()>> = HashMap::new();
     let (registry_sender, registry_receiver) = channel::unbounded();
@@ -876,7 +907,7 @@ pub(super) async fn modell_schleife<Nachricht>(
                     registry_handle.clone(),
                     Arc::clone(&lager),
                     Rc::clone(&executor_spawn),
-                    gui_sender.clone(),
+                    ereignis_sender.clone(),
                 );
                 let _ = änderung_sender.try_send(Box::pin(änderung));
             },
@@ -897,7 +928,7 @@ pub(super) async fn modell_schleife<Nachricht>(
                     registry_handle.clone(),
                     Arc::clone(&lager),
                     Rc::clone(&executor_spawn),
-                    gui_sender.clone(),
+                    ereignis_sender.clone(),
                 );
                 let _ = änderung_sender.try_send(Box::pin(änderung));
             },
@@ -912,7 +943,7 @@ pub(super) async fn modell_schleife<Nachricht>(
                     registry_handle.clone(),
                     Arc::clone(&lager),
                     Rc::clone(&executor_spawn),
-                    gui_sender.clone(),
+                    ereignis_sender.clone(),
                 );
                 let _ = änderung_sender.try_send(Box::pin(änderung));
             },
@@ -923,16 +954,16 @@ pub(super) async fn modell_schleife<Nachricht>(
                     registry_handle.clone(),
                     Arc::clone(&lager),
                     Rc::clone(&executor_spawn),
-                    gui_sender.clone(),
+                    ereignis_sender.clone(),
                 );
                 let _ = änderung_sender.try_send(Box::pin(änderung));
             },
-            Befehl::Abbrechen(id) => ausführung_abbrechen(id, &mut tasks, &gui_sender),
+            Befehl::Abbrechen(id) => ausführung_abbrechen(id, &mut tasks, &ereignis_sender),
             Befehl::AktionAusführen { id, aktion, einstellungen } => starte_ausführung(
                 executor_spawn.as_ref(),
                 &mut tasks,
                 id,
-                gui_sender.clone(),
+                ereignis_sender.clone(),
                 fertig_sender.clone(),
                 einzelaktion_ausführen(aktion, einstellungen, registry_handle.clone()),
             ),
@@ -940,7 +971,7 @@ pub(super) async fn modell_schleife<Nachricht>(
                 executor_spawn.as_ref(),
                 &mut tasks,
                 id,
-                gui_sender.clone(),
+                ereignis_sender.clone(),
                 fertig_sender.clone(),
                 plan_ausführung(plan, einstellungen, registry_handle.clone()),
             ),

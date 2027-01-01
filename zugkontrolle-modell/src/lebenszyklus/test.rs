@@ -60,6 +60,92 @@ fn registry_anfrage_wird_vor_dem_nächsten_befehl_verarbeitet() {
 }
 
 #[test]
+fn gerätestatus_wird_vor_weiterleitung_in_anlage_übernommen() {
+    use smol::future::zip;
+    use zugkontrolle_gleis::steuerung::status::StreckenabschnittStatus;
+
+    let mut anlage = Anlage::neu(Zugtyp::lego().clone());
+    let name = StreckenabschnittName("Abschnitt".to_owned());
+    let serialisiert = StreckenabschnittSerialisiert::neu_serialisiert(
+        Farbe::default(),
+        OutputSerialisiert::Pin { pin: 7, polarität: Polarität::Normal },
+    );
+    let _ = anlage.streckenabschnitt_hinzufügen(
+        name.clone(),
+        StreckenabschnittStatus::neu(serialisiert, Fließend::Gesperrt),
+        None,
+    );
+    let executor = LocalExecutor::new();
+    let (eingang, empfänger) = channel::unbounded();
+    let (gui_sender, gui_empfänger) = channel::unbounded::<Ereignis>();
+    smol::block_on(executor.run(async {
+        let ((), ()) = zip(
+            modell_ereignisse_weiterleiten(&mut anlage, empfänger, gui_sender),
+            async {
+                let status = Status::Streckenabschnitt { name: name.clone(), fließend: true };
+                eingang.send(Ereignis::Status(status.clone())).await.expect("Status senden");
+                assert!(matches!(gui_empfänger.recv().await, Ok(Ereignis::Status(gemeldet)) if gemeldet == status));
+                drop(eingang);
+            },
+        )
+        .await;
+    }));
+    assert_eq!(
+        anlage.streckenabschnitt_status(&name).expect("Abschnitt").fließend,
+        Fließend::Fließend
+    );
+}
+
+#[test]
+fn status_erreicht_gui_vor_aktionsabschluss() {
+    use smol::future::or;
+
+    let _sperre = sperre_pins();
+    let (gui_sender, gui_empfänger) = channel::unbounded::<Ereignis>();
+    let modell =
+        Modell::starten(Arc::new(RwLock::new(lager())), Zugtyp::lego().clone(), gui_sender);
+    let name = StreckenabschnittName("Reihenfolge".to_owned());
+    let (empfänger, antwort) = Antwort::neu();
+    modell
+        .try_send(Befehl::StreckenabschnittHinzufügen {
+            name: name.clone(),
+            serialisiert: StreckenabschnittSerialisiert::neu_serialisiert(
+                Farbe::default(),
+                OutputSerialisiert::Pin { pin: 7, polarität: Polarität::Normal },
+            ),
+            geschwindigkeit: None,
+            antwort,
+        })
+        .expect("Streckenabschnitt hinzufügen");
+    let _ = smol::block_on(empfänger.recv()).expect("Antwort").expect("Reservierung");
+    let id = AusführungsId(123);
+    modell
+        .try_send(Befehl::AktionAusführen {
+            id,
+            aktion: AktionEnum::Streckenabschnitt(AktionStreckenabschnitt::Strom {
+                streckenabschnitt: name.clone(),
+                fließend: Fließend::Fließend,
+            }),
+            einstellungen: einstellungen(),
+        })
+        .expect("Aktion senden");
+    let (erstes, zweites) = smol::block_on(or(
+        async { Some((gui_empfänger.recv().await, gui_empfänger.recv().await)) },
+        async {
+            let _ = Timer::after(Duration::from_secs(2)).await;
+            None
+        },
+    ))
+    .expect("Ereignisse rechtzeitig empfangen");
+    assert!(matches!(erstes, Ok(Ereignis::Status(Status::Streckenabschnitt {
+        name: gemeldet, fließend: true,
+    })) if gemeldet == name));
+    assert!(matches!(zweites, Ok(Ereignis::AusführungBeendet {
+        id: beendet, ergebnis: Ok(()),
+    }) if beendet == id));
+}
+
+#[test]
 fn wiederherstellungsfehler_wird_an_meldung_angehängt() {
     let mut meldung = "Reservierung fehlgeschlagen".to_owned();
     wiederherstellungsfehler_anhängen(&mut meldung, &["Pin belegt"]);
@@ -74,7 +160,7 @@ fn geschwindigkeit_und_streckenabschnitt_hinzufügen_und_entfernen() {
     let _sperre = sperre_pins();
     let lager = Arc::new(RwLock::new(lager()));
     let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
-    let modell = Modell::starten(Arc::clone(&lager), gui_sender);
+    let modell = Modell::starten(Arc::clone(&lager), Zugtyp::lego().clone(), gui_sender);
 
     let geschwindigkeit_name = GeschwindigkeitName("Modell-Geschwindigkeit".to_owned());
     let geschwindigkeit = GeschwindigkeitSerialisiert {
@@ -142,7 +228,7 @@ fn lebenszyklusbefehle_werden_in_reihenfolge_ausgeführt() {
     let _sperre = sperre_pins();
     let lager = Arc::new(RwLock::new(lager()));
     let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
-    let modell = Modell::starten(Arc::clone(&lager), gui_sender);
+    let modell = Modell::starten(Arc::clone(&lager), Zugtyp::lego().clone(), gui_sender);
     let name = StreckenabschnittName("FIFO".to_owned());
     let serialisiert = |pin| {
         StreckenabschnittSerialisiert::neu_serialisiert(
@@ -236,7 +322,7 @@ fn laden_ersetzt_hardware_und_gibt_alte_anschlüsse_frei() {
     let _sperre = sperre_pins();
     let lager = Arc::new(RwLock::new(lager()));
     let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
-    let modell = Modell::starten(Arc::clone(&lager), gui_sender);
+    let modell = Modell::starten(Arc::clone(&lager), Zugtyp::lego().clone(), gui_sender);
     let daten = LadenDaten {
         streckenabschnitte: vec![(
             StreckenabschnittName("Geladen".to_owned()),
@@ -272,7 +358,7 @@ fn gleis_weichen_steuerung_hinzufügen_und_entfernen() {
     let _sperre = sperre_pins();
     let lager = Arc::new(RwLock::new(lager()));
     let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
-    let modell = Modell::starten(Arc::clone(&lager), gui_sender);
+    let modell = Modell::starten(Arc::clone(&lager), Zugtyp::lego().clone(), gui_sender);
     let id = GleisId::<gerade_weiche::Weiche>::neu().expect("GleisId verfügbar");
     let serialisiert = WeicheSerialisiert::neu(
         WeicheName("Weiche-Lifecycle".to_owned()),
@@ -321,7 +407,7 @@ fn weichensteuerung_wird_bei_reservierungsfehler_wiederhergestellt() {
     let belegt = lager.write().reserviere_pin(11).expect("Pin für Fehlversuch reserviert");
     let id = GleisId::<gerade_weiche::Weiche>::neu().expect("GleisId verfügbar");
     let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
-    let modell = Modell::starten(Arc::clone(&lager), gui_sender);
+    let modell = Modell::starten(Arc::clone(&lager), Zugtyp::lego().clone(), gui_sender);
     let serialisiert = |name: &str, gerade, kurve| {
         WeicheSerialisiert::neu(
             WeicheName(name.to_owned()),
@@ -438,7 +524,7 @@ fn gleis_kontakt_steuerung_hinzufügen_und_entfernen() {
 
     let lager = Arc::new(RwLock::new(lager));
     let (gui_sender, _gui_empfänger) = channel::unbounded::<Ereignis>();
-    let modell = Modell::starten(Arc::clone(&lager), gui_sender);
+    let modell = Modell::starten(Arc::clone(&lager), Zugtyp::lego().clone(), gui_sender);
     let id = GleisId::<Gerade>::neu().expect("GleisId verfügbar");
     let (empfänger, antwort) = Antwort::neu();
     modell

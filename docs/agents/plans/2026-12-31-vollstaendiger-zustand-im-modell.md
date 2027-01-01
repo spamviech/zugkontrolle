@@ -56,24 +56,54 @@ verändert wird.
 ## Architecture and Code Reuse
 
 ```
- GUI (iced)                                   Modell-Thread
- ──────────                                   ─────────────
- Gleise { kopie: Anlage, gehalten, Ansicht }  Anlage (maßgeblich) + Registry
-   Befehl ─────────────────────────────────►  Änderungs-Task (FIFO): prüfen, Hardware,
-                                                Anlage.anwenden(Änderung)
-   kopie = Schnappschuss      ◄────────────   Ereignis::Geladen(Box<Anlage>)
-   kopie.anwenden(Änderung)   ◄────────────   Ereignis::Geändert(Änderung)
-   Status / Fehler            ◄────────────   Ereignis::Status / Ereignis::Fehler
-                                  ein gemeinsamer, geordneter Kanal (gui_sender)
+ GUI (iced)                                Modell-Thread / Executor
+ ──────────                                ────────────────────────
+ Gleise { kopie: Anlage, ... }             Modell-Eigentümer-Task
+                                             besitzt `mut Anlage`
+   Befehl ───────────────────────────────► Dispatcher ─► Änderungs-Task (FIFO)
+                                             ▲                  │ Hardware-Operation
+                                             │                  │ Ergebnis / Anfrage
+                                             ├──────────────────┘
+                                             │ Gerätestatus und Ausführungsabschluss
+                                             │ aus Geräte-/Aktions-Tasks
+                                             │
+                                      ein interner Modell-Nachrichtenkanal
+                                             │
+   kopie = Schnappschuss      ◄──────────────┤ Ereignis::Geladen(Box<Anlage>)
+   kopie.anwenden(Änderung)   ◄──────────────┤ Ereignis::Geändert(Änderung)
+   Status / Fehler            ◄──────────────┘ Ereignis::Status / Ereignis::Fehler
+                                   ein geordneter GUI-Kanal (gui_sender)
 ```
 
 Entscheidungen:
-- **Ein Kanal** für Schnappschuss, Deltas und Status, damit kein Delta vor seinem Schnappschuss
-  ankommt.
-- **Serielle Änderungen:** Befehle, die die Anlage ändern, laufen nacheinander in einem eigenen
-  Task. Die Modell-Schleife bleibt dabei frei für Registry-Anfragen, Aktionen und Abbrüche.
-- **Status über das Modell:** Geräte-Tasks senden an die Modell-Schleife, diese aktualisiert die
-  `Anlage` und leitet weiter.
+- **Ein Eigentümer:** Ein Modell-Eigentümer-Task besitzt die `Anlage` unmittelbar als
+  `mut Anlage`. Kein `Rc<RefCell<Anlage>>`, kein Mutex und keine veränderlichen Referenzen auf
+  die Anlage außerhalb dieses Tasks. Status, Änderungsanfragen und vollständiger Ersatz der
+  Anlage erreichen ihn über einen internen, typisierten Nachrichtenkanal.
+- **Serielle Änderungen:** Ein separater Änderungs-Task verarbeitet Lebenszyklusbefehle FIFO und
+  führt asynchrone Hardware-Operationen aus. Er liest bzw. verändert die Anlage ausschließlich
+  über Nachrichten an den Eigentümer. Während der Änderungs-Task auf Geräte, Registry oder
+  Eigentümer-Antworten wartet, müssen Eigentümer und Dispatcher Status, Registry-Anfragen,
+  Aktionen und Abbrüche weiter verarbeiten; kein Task darf auf eine Antwort warten, die nur er
+  selbst bearbeiten kann.
+- **Commit durch den Eigentümer:** Nach erfolgreicher Hardware-Operation übermittelt der
+  Änderungs-Task das Delta samt Antwortkanal. Der Eigentümer wendet es mit `Anlage::anwenden`
+  an, sendet erst danach `Ereignis::Geändert` und bestätigt anschließend den Commit. Fehler
+  werden ohne Delta gemeldet; ein geschlossener Nachrichten- oder Antwortkanal darf nicht als
+  erfolgreicher Commit behandelt werden. Laden und Zugtyp-Wechsel ersetzen die Anlage ebenfalls
+  nur im Eigentümer-Task.
+- **Status über das Modell:** Geräte-Tasks schicken Status an den Eigentümer, der ihn zuerst auf
+  die aktuelle Anlage anwendet und danach weiterleitet. Aktionsabschlüsse und Abbrüche laufen
+  ebenfalls über diesen Kanal. Für aufeinanderfolgende Nachrichten eines Senders bleibt deren
+  Reihenfolge erhalten; bei gleichzeitigen Sendern gilt die Reihenfolge des Kanaleingangs.
+  Status alter Gerätegenerationen dürfen nach Entfernen, Ersetzen oder Laden nicht auf neue
+  Steuerungen mit gleichem Namen wirken. Status einer neuen Generation dürfen nicht vor dem
+  zugehörigen Commit übernommen werden; Generationen oder eine gleichwertige Barriere müssen
+  beide Fälle abdecken.
+- **Ein GUI-Kanal** für Schnappschüsse, Deltas, Status, Fehler und Ausführungsabschlüsse: Nur
+  der Eigentümer sendet diese Ereignisse in seiner Verarbeitungsreihenfolge. Beim Laden und
+  Zugtyp-Wechsel muss der Schnappschuss vor allen zugehörigen späteren Status- und
+  Änderungsereignissen ankommen.
 - **Zugtyp-Wechsel** ersetzt die ganze Anlage und wird wie Laden als Schnappschuss gesendet.
 - **Wiederverwendung:** `IdMaps`, `ZustandSerialisiert`, `einraste_position`, `laden`,
   `hardware_entnehmen`, `LadenFehler`.
@@ -171,6 +201,21 @@ mit `Befehl::Laden`.
 - [-] `lebenszyklus.rs`: serieller Änderungs-Task; Status der Geräte-Tasks erst in die `Anlage`
   übernehmen, dann weiterleiten
   - [x] Lebenszyklusbefehle FIFO in eigenem Task ausführen
+  - [x] Anfangs leere Modellanlage mit dem Start-Zugtyp initialisieren und Gerätestatus über sie weiterleiten
+  - [x] Reihenfolge von Gerätestatus und Aktionsabschluss über den Modellkanal testen
+  - [-] Eigentümer-Task mit eigener `mut Anlage` und typisiertem Kanal für Status, Deltas,
+    Leseanfragen und Anlagenersatz einführen
+    - [x] Bestehendes `Rc<RefCell<Anlage>>` entfernen; Ereignis-Task besitzt die Anlage direkt
+  - [ ] FIFO-Änderungs-Task über Nachrichten und Antwortkanäle an den Eigentümer anbinden;
+    Validierung, Hardware-Ergebnis, Anwenden und GUI-Ereignis in der oben beschriebenen
+    Reihenfolge behandeln. Dispatcher und Eigentümer während Hardware-Wartezeiten reaktionsfähig
+    halten
+  - [ ] Gerätestatus mit Gerätegeneration oder gleichwertiger Barriere gegen verspätete Status
+    nach Ersetzen/Entfernen/Laden und gegen Status vor dem zugehörigen Commit absichern
+  - [ ] Alle GUI-Modellereignisse ausschließlich vom Eigentümer über den gemeinsamen GUI-Kanal
+    senden; geschlossene interne Kanäle und fehlgeschlagene Commits als Fehler behandeln
+  - [ ] Bestehende Status-Tests auf Nachrichten und beobachtbare Antworten umstellen; keinen
+    gemeinsamen veränderlichen Anlagenzugriff für Tests einführen
 - [-] `lebenszyklus.rs`: Zuordnung speichern; Entfernen löst Zuordnungen und Gleis-Verweise
   - [x] Gemeinsame Entfernungs-Deltas auf Zuordnungen und Gleis-Verweise testen
   - [x] Fehlgeschlagene Entfernungs-Deltas verändern keine bestehenden Verweise
@@ -186,6 +231,14 @@ mit `Befehl::Laden`.
 - [ ] `entfernen_löst_zuordnungen` (Modell)
 - [ ] `befehle_werden_in_reihenfolge_ausgeführt` (Modell)
 - [ ] `kopie_entspricht_modell_nach_deltas` (Unit)
+- [ ] `status_und_änderung_werden_vom_eigentümer_geordnet`: Status und Deltas werden vor der
+  GUI-Meldung auf dieselbe Anlage angewendet; ein fehlgeschlagenes Anwenden sendet kein Delta
+- [ ] `status_alter_generation_wird_verworfen`: verspäteter Status nach Entfernen, Ersetzen und
+  Laden verändert weder die neue Anlage noch die GUI; Status der neuen Generation folgt dem Commit
+- [ ] `eigentümer_bleibt_während_hardware_reaktionsfähig`: Registry-Anfrage, Status und Abbruch
+  werden während einer blockierten Hardware-Operation verarbeitet, ohne Deadlock
+- [ ] `geschlossener_modellkanal_meldet_fehler`: eine fehlgeschlagene Anfrage oder Bestätigung
+  wird nicht als erfolgreicher Commit behandelt
 - [ ] Bestehende Anwendungstests angepasst; fmt/test/clippy wie in Phase 1
 
 **Manual Verification**:
@@ -239,7 +292,8 @@ Das Modell liest und schreibt Dateien, die GUI wählt nur Pfade. Übergangs-Code
 
 **Tasks**:
 - [ ] `lib.rs`: `Befehl::Laden { pfad }`, `Speichern { pfad, antwort }`, `ZugtypWechseln`;
-  `Ereignis::Geladen(Box<Anlage>)`; Start-Zugtyp an `Modell::starten`
+  `Ereignis::Geladen(Box<Anlage>)`; Start-Zugtyp an `Modell::starten` ist bereits in Phase 2
+  übergeben
 - [ ] `lebenszyklus.rs`: Datei lesen, Anschlüsse reservieren, nicht reservierbare Steuerungen
   aus der `Anlage` entfernen, Schnappschuss und danach Fehlermeldung senden
 - [ ] `lebenszyklus.rs`: bei nicht lesbarer Datei bleibt die bisherige Anlage samt Hardware

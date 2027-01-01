@@ -49,6 +49,7 @@ use zugkontrolle_gleis::{
         dreiwege::Richtung as DreiwegeWeichenRichtung, gerade::Richtung as GeradeWeichenRichtung,
         kurve::Richtung as KurvenWeichenRichtung,
     },
+    zugtyp::Zugtyp,
 };
 
 use crate::{
@@ -520,6 +521,7 @@ pub struct Modell;
 impl Modell {
     /// Starte den Modell-Thread und gib das Handle zurück.
     ///
+    /// `zugtyp` bestimmt den initialen Zustand der Modellanlage.
     /// `gui_sender` sollte zu einem unbegrenzten Kanal gehören: Nachrichten werden
     /// nicht blockierend gesendet und bei einem vollen Kanal verworfen.
     ///
@@ -528,6 +530,7 @@ impl Modell {
     /// Panics, wenn der Modell-Thread nicht gestartet werden kann.
     pub fn starten<Nachricht>(
         lager: Arc<RwLock<Lager>>,
+        zugtyp: Zugtyp,
         gui_sender: Sender<Nachricht>,
     ) -> ModellHandle
     where
@@ -543,6 +546,7 @@ impl Modell {
                 smol::block_on(executor.run(modell_schleife(
                     receiver,
                     lager,
+                    zugtyp,
                     gui_sender,
                     Rc::clone(&executor),
                 )));
