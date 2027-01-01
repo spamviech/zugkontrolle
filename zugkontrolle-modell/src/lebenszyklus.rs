@@ -4,7 +4,10 @@ use std::{fmt::Write as _, mem};
 
 use smol::future::race;
 use zugkontrolle_anschluss::OutputAnschluss;
-use zugkontrolle_gleis::steuerung::kontakt::MitKontakt as _;
+use zugkontrolle_gleis::steuerung::{
+    kontakt::MitKontakt as _,
+    status::{GeschwindigkeitStatus, StreckenabschnittStatus},
+};
 use zugkontrolle_typen::nachschlagen::Nachschlagen;
 
 use super::aktionen::{aktion_ausführen, plan_ausführen};
@@ -22,7 +25,7 @@ use super::{
     Zugtyp, channel, starte_geschwindigkeit_task, starte_kontakt_task,
     starte_streckenabschnitt_task, starte_weiche_task,
 };
-use crate::zustand::Anlage;
+use crate::zustand::{Anlage, Änderung};
 
 #[cfg(test)]
 mod test;
@@ -118,17 +121,20 @@ async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
     } else {
         Anschlüsse::default()
     };
+    let serialisiert_kopie = serialisiert.clone();
     let reserviert = serialisiert.reserviere(&mut lager.write(), alte_anschlüsse, (), &(), &mut ());
     let ergebnis = match reserviert {
         Ergebnis::Wert { anschluss, anschlüsse: _ }
         | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
-            let status = Status::Geschwindigkeit {
-                name: name.clone(),
-                wert: anschluss.aktuelle_geschwindigkeit(),
-                fahrtrichtung: anschluss.aktuelle_fahrtrichtung(),
-            };
-            let sender =
-                starte_geschwindigkeit_task(executor.as_ref(), name.clone(), anschluss, gui_sender);
+            let wert = anschluss.aktuelle_geschwindigkeit();
+            let fahrtrichtung = anschluss.aktuelle_fahrtrichtung();
+            let status = Status::Geschwindigkeit { name: name.clone(), wert, fahrtrichtung };
+            let sender = starte_geschwindigkeit_task(
+                executor.as_ref(),
+                name.clone(),
+                anschluss,
+                gui_sender.clone(),
+            );
             let _ = registry
                 .with({
                     let key = name.clone();
@@ -136,6 +142,14 @@ async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
                 })
                 .await
                 .unwrap_or_default();
+            let status_kopie = GeschwindigkeitStatus::neu(serialisiert_kopie, wert, fahrtrichtung);
+            let _ = gui_sender.try_send(
+                Ereignis::Geändert(Änderung::GeschwindigkeitHinzugefügt {
+                    name: name.clone(),
+                    status: status_kopie,
+                })
+                .into(),
+            );
             Ok(status)
         },
         Ergebnis::Fehler { fehler, anschlüsse } => {
@@ -172,10 +186,11 @@ async fn geschwindigkeit_hinzufügen<Nachricht: From<Ereignis> + 'static>(
 }
 
 /// Entferne eine Geschwindigkeit und gib ihre Anschlüsse frei.
-async fn geschwindigkeit_entfernen(
+async fn geschwindigkeit_entfernen<Nachricht: From<Ereignis> + 'static>(
     registry: RegistryHandle,
     name: GeschwindigkeitName,
     antwort: Antwort<Result<(), String>>,
+    gui_sender: Sender<Nachricht>,
 ) {
     let sender = registry
         .with({
@@ -188,6 +203,8 @@ async fn geschwindigkeit_entfernen(
         let (empfänger, entnehmen) = Antwort::neu();
         let _ = sender.send(GeschwindigkeitBefehl::Entnehmen { antwort: entnehmen }).await;
         let _ = empfänger.recv().await;
+        let _ = gui_sender
+            .try_send(Ereignis::Geändert(Änderung::GeschwindigkeitEntfernt { name }).into());
     }
     let _ = antwort.beantworten(Ok(()));
 }
@@ -195,7 +212,7 @@ async fn geschwindigkeit_entfernen(
 /// Reserviere einen Streckenabschnitt und ersetze bei Erfolg die vorhandene Steuerung.
 async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
     name: StreckenabschnittName,
-    serialisiert: StreckenabschnittSerialisiert,
+    (serialisiert, geschwindigkeit): (StreckenabschnittSerialisiert, Option<GeschwindigkeitName>),
     antwort: Antwort<Result<Status, String>>,
     registry: RegistryHandle,
     lager: Arc<RwLock<Lager>>,
@@ -223,19 +240,21 @@ async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
     } else {
         Anschlüsse::default()
     };
+    let serialisiert_kopie = serialisiert.clone();
     let reserviert = serialisiert.reserviere(&mut lager.write(), alte_anschlüsse, (), &(), &mut ());
     let ergebnis = match reserviert {
         Ergebnis::Wert { anschluss, anschlüsse: _ }
         | Ergebnis::WertMitWarnungen { anschluss, fehler: _, anschlüsse: _ } => {
+            let fließend = anschluss.fließend();
             let status = Status::Streckenabschnitt {
                 name: name.clone(),
-                fließend: anschluss.fließend() == Fließend::Fließend,
+                fließend: fließend == Fließend::Fließend,
             };
             let sender = starte_streckenabschnitt_task(
                 executor.as_ref(),
                 name.clone(),
                 anschluss,
-                gui_sender,
+                gui_sender.clone(),
             );
             let _ = registry
                 .with({
@@ -244,6 +263,15 @@ async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
                 })
                 .await
                 .unwrap_or_default();
+            let status_kopie = StreckenabschnittStatus::neu(serialisiert_kopie, fließend);
+            let _ = gui_sender.try_send(
+                Ereignis::Geändert(Änderung::StreckenabschnittHinzugefügt {
+                    name: name.clone(),
+                    status: status_kopie,
+                    geschwindigkeit: geschwindigkeit.clone(),
+                })
+                .into(),
+            );
             Ok(status)
         },
         Ergebnis::Fehler { fehler, anschlüsse } => {
@@ -280,10 +308,11 @@ async fn streckenabschnitt_hinzufügen<Nachricht: From<Ereignis> + 'static>(
 }
 
 /// Entferne einen Streckenabschnitt und gib seine Anschlüsse frei.
-async fn streckenabschnitt_entfernen(
+async fn streckenabschnitt_entfernen<Nachricht: From<Ereignis> + 'static>(
     registry: RegistryHandle,
     name: StreckenabschnittName,
     antwort: Antwort<Result<(), String>>,
+    gui_sender: Sender<Nachricht>,
 ) {
     let sender = registry
         .with({
@@ -296,6 +325,8 @@ async fn streckenabschnitt_entfernen(
         let (empfänger, entnehmen) = Antwort::neu();
         let _ = sender.send(StreckenabschnittBefehl::Entnehmen { antwort: entnehmen }).await;
         let _ = empfänger.recv().await;
+        let _ = gui_sender
+            .try_send(Ereignis::Geändert(Änderung::StreckenabschnittEntfernt { name }).into());
     }
     let _ = antwort.beantworten(Ok(()));
 }
@@ -572,7 +603,7 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
         let steuerung = LadenSteuerung::Streckenabschnitt(name.clone());
         streckenabschnitt_hinzufügen(
             name,
-            serialisiert,
+            (serialisiert, geschwindigkeit),
             geräte_antwort,
             registry.clone(),
             Arc::clone(&lager),
@@ -580,8 +611,6 @@ async fn laden<Nachricht: From<Ereignis> + 'static>(
             gui_sender.clone(),
         )
         .await;
-        // Die Zuordnung zur Geschwindigkeit wird von der GUI-Kopie verwaltet.
-        let _ = geschwindigkeit;
         match empfänger.recv().await {
             Ok(Ok(status)) => ergebnis.status.push(status),
             Ok(Err(meldung)) => ergebnis.fehler.push(LadenFehlschlag { steuerung, meldung }),
@@ -830,6 +859,18 @@ fn ausführung_abbrechen<Nachricht: From<Ereignis>>(
 /// Eine asynchrone Lebenszyklusänderung für die serielle Verarbeitung.
 type LebenszyklusÄnderung = Pin<Box<dyn Future<Output = ()>>>;
 
+/// Sende eine Lebenszyklusänderung an den FIFO-Task.
+fn änderung_senden(
+    sender: &Sender<LebenszyklusÄnderung>,
+    änderung: impl Future<Output = ()> + 'static,
+) {
+    if let Err(fehler) = sender.try_send(Box::pin(änderung)) {
+        log::debug!(
+            "Lebenszyklus-Änderung konnte nicht an den FIFO-Task gesendet werden: {fehler}"
+        );
+    }
+}
+
 /// Starte die FIFO-Verarbeitung von Lebenszyklusbefehlen.
 fn starte_änderungs_task(executor: &LocalExecutor<'_>) -> Sender<LebenszyklusÄnderung> {
     let (sender, empfänger) = channel::unbounded::<LebenszyklusÄnderung>();
@@ -850,7 +891,25 @@ async fn modell_ereignisse_weiterleiten<Nachricht: From<Ereignis>>(
     gui_sender: Sender<Nachricht>,
 ) {
     while let Ok(ereignis) = empfänger.recv().await {
-        anlage.modell_status(&ereignis);
+        match &ereignis {
+            Ereignis::Geändert(änderung) => {
+                if let Err(fehler) = anlage.anwenden(änderung.clone()) {
+                    let _ = gui_sender.try_send(
+                        Ereignis::Fehler {
+                            titel: "Anlagenzustand ändern".to_owned(),
+                            nachricht: fehler.to_string(),
+                        }
+                        .into(),
+                    );
+                    continue;
+                }
+            },
+            Ereignis::Status(_)
+            | Ereignis::Fehler { titel: _, nachricht: _ }
+            | Ereignis::AusführungBeendet { id: _, ergebnis: _ } => {
+                anlage.modell_status(&ereignis);
+            },
+        }
         let _ = gui_sender.try_send(ereignis.into());
     }
 }
@@ -872,6 +931,10 @@ fn starte_modell_ereignisse<Nachricht: From<Ereignis> + 'static>(
 }
 
 /// Verarbeite Modellbefehle, Registry-Anfragen und abgeschlossene Ausführungen.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Die Dispatcher-Schleife hält die zentrale Befehl-zu-Task-Zuordnung zusammen."
+)]
 pub(super) async fn modell_schleife<Nachricht>(
     receiver: channel::Receiver<Befehl>,
     lager: Arc<RwLock<Lager>>,
@@ -900,63 +963,85 @@ pub(super) async fn modell_schleife<Nachricht>(
     {
         match befehl {
             Befehl::GeschwindigkeitHinzufügen { name, serialisiert, antwort } => {
-                let änderung = geschwindigkeit_hinzufügen(
-                    name,
-                    serialisiert,
-                    antwort,
-                    registry_handle.clone(),
-                    Arc::clone(&lager),
-                    Rc::clone(&executor_spawn),
-                    ereignis_sender.clone(),
+                änderung_senden(
+                    &änderung_sender,
+                    geschwindigkeit_hinzufügen(
+                        name,
+                        serialisiert,
+                        antwort,
+                        registry_handle.clone(),
+                        Arc::clone(&lager),
+                        Rc::clone(&executor_spawn),
+                        ereignis_sender.clone(),
+                    ),
                 );
-                let _ = änderung_sender.try_send(Box::pin(änderung));
             },
             Befehl::GeschwindigkeitEntfernen { name, antwort } => {
-                let änderung = geschwindigkeit_entfernen(registry_handle.clone(), name, antwort);
-                let _ = änderung_sender.try_send(Box::pin(änderung));
+                änderung_senden(
+                    &änderung_sender,
+                    geschwindigkeit_entfernen(
+                        registry_handle.clone(),
+                        name,
+                        antwort,
+                        ereignis_sender.clone(),
+                    ),
+                );
             },
             Befehl::StreckenabschnittHinzufügen {
                 name,
                 serialisiert,
-                geschwindigkeit: _,
+                geschwindigkeit,
                 antwort,
             } => {
-                let änderung = streckenabschnitt_hinzufügen(
-                    name,
-                    serialisiert,
-                    antwort,
-                    registry_handle.clone(),
-                    Arc::clone(&lager),
-                    Rc::clone(&executor_spawn),
-                    ereignis_sender.clone(),
+                änderung_senden(
+                    &änderung_sender,
+                    streckenabschnitt_hinzufügen(
+                        name,
+                        (serialisiert, geschwindigkeit),
+                        antwort,
+                        registry_handle.clone(),
+                        Arc::clone(&lager),
+                        Rc::clone(&executor_spawn),
+                        ereignis_sender.clone(),
+                    ),
                 );
-                let _ = änderung_sender.try_send(Box::pin(änderung));
             },
             Befehl::StreckenabschnittEntfernen { name, antwort } => {
-                let änderung = streckenabschnitt_entfernen(registry_handle.clone(), name, antwort);
-                let _ = änderung_sender.try_send(Box::pin(änderung));
+                änderung_senden(
+                    &änderung_sender,
+                    streckenabschnitt_entfernen(
+                        registry_handle.clone(),
+                        name,
+                        antwort,
+                        ereignis_sender.clone(),
+                    ),
+                );
             },
             Befehl::GleisSteuerung { gleis, antwort } => {
-                let änderung = gleis_steuerung_verarbeiten(
-                    gleis,
-                    antwort,
-                    registry_handle.clone(),
-                    Arc::clone(&lager),
-                    Rc::clone(&executor_spawn),
-                    ereignis_sender.clone(),
+                änderung_senden(
+                    &änderung_sender,
+                    gleis_steuerung_verarbeiten(
+                        gleis,
+                        antwort,
+                        registry_handle.clone(),
+                        Arc::clone(&lager),
+                        Rc::clone(&executor_spawn),
+                        ereignis_sender.clone(),
+                    ),
                 );
-                let _ = änderung_sender.try_send(Box::pin(änderung));
             },
             Befehl::Laden { daten, antwort } => {
-                let änderung = laden(
-                    daten,
-                    antwort,
-                    registry_handle.clone(),
-                    Arc::clone(&lager),
-                    Rc::clone(&executor_spawn),
-                    ereignis_sender.clone(),
+                änderung_senden(
+                    &änderung_sender,
+                    laden(
+                        daten,
+                        antwort,
+                        registry_handle.clone(),
+                        Arc::clone(&lager),
+                        Rc::clone(&executor_spawn),
+                        ereignis_sender.clone(),
+                    ),
                 );
-                let _ = änderung_sender.try_send(Box::pin(änderung));
             },
             Befehl::Abbrechen(id) => ausführung_abbrechen(id, &mut tasks, &ereignis_sender),
             Befehl::AktionAusführen { id, aktion, einstellungen } => starte_ausführung(

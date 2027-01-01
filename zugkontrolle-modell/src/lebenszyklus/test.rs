@@ -129,18 +129,33 @@ fn status_erreicht_gui_vor_aktionsabschluss() {
             einstellungen: einstellungen(),
         })
         .expect("Aktion senden");
-    let (erstes, zweites) = smol::block_on(or(
-        async { Some((gui_empfänger.recv().await, gui_empfänger.recv().await)) },
+    let (erstes, zweites, drittes) = smol::block_on(or(
+        async {
+            Some((
+                gui_empfänger.recv().await,
+                gui_empfänger.recv().await,
+                gui_empfänger.recv().await,
+            ))
+        },
         async {
             let _ = Timer::after(Duration::from_secs(2)).await;
             None
         },
     ))
     .expect("Ereignisse rechtzeitig empfangen");
-    assert!(matches!(erstes, Ok(Ereignis::Status(Status::Streckenabschnitt {
+    assert!(matches!(
+        erstes,
+        Ok(Ereignis::Geändert(Änderung::StreckenabschnittHinzugefügt {
+            name: gemeldet,
+            status: _,
+            geschwindigkeit: _,
+        }))
+            if gemeldet == name
+    ));
+    assert!(matches!(zweites, Ok(Ereignis::Status(Status::Streckenabschnitt {
         name: gemeldet, fließend: true,
     })) if gemeldet == name));
-    assert!(matches!(zweites, Ok(Ereignis::AusführungBeendet {
+    assert!(matches!(drittes, Ok(Ereignis::AusführungBeendet {
         id: beendet, ergebnis: Ok(()),
     }) if beendet == id));
 }
@@ -298,7 +313,7 @@ fn wiederherstellung_gibt_lager_vor_registry_await_frei() {
             let (empfänger, antwort) = Antwort::neu();
             let task = executor.spawn(streckenabschnitt_hinzufügen(
                 name.clone(),
-                serialisiert(pin),
+                (serialisiert(pin), None),
                 antwort,
                 registry_handle.clone(),
                 Arc::clone(&lager),

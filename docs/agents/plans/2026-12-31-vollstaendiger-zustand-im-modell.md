@@ -206,7 +206,7 @@ mit `Befehl::Laden`.
   - [-] Eigentümer-Task mit eigener `mut Anlage` und typisiertem Kanal für Status, Deltas,
     Leseanfragen und Anlagenersatz einführen
     - [x] Bestehendes `Rc<RefCell<Anlage>>` entfernen; Ereignis-Task besitzt die Anlage direkt
-  - [ ] FIFO-Änderungs-Task über Nachrichten und Antwortkanäle an den Eigentümer anbinden;
+  - [-] FIFO-Änderungs-Task über Nachrichten und Antwortkanäle an den Eigentümer anbinden;
     Validierung, Hardware-Ergebnis, Anwenden und GUI-Ereignis in der oben beschriebenen
     Reihenfolge behandeln. Dispatcher und Eigentümer während Hardware-Wartezeiten reaktionsfähig
     halten
